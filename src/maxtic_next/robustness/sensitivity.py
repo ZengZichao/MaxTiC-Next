@@ -140,12 +140,10 @@ class NearOptimalCollector:
         """
         return {
             "visited": [
-                [list(order), float(val), int(cnt)]
-                for order, (val, cnt) in self._visited.items()
+                [list(order), float(val), int(cnt)] for order, (val, cnt) in self._visited.items()
             ],
             "archived": [
-                [list(order), float(val), int(cnt)]
-                for order, (val, cnt) in self._archived.items()
+                [list(order), float(val), int(cnt)] for order, (val, cnt) in self._archived.items()
             ],
             "best_value": self.best_value,
             "total_accesses": self.total_accesses,
@@ -160,13 +158,12 @@ class NearOptimalCollector:
             return
         visited = state.get("visited")
         if visited is not None:
-            self._visited = {
-                tuple(o): (float(v), int(c)) for o, v, c in visited
-            }
+            self._visited = {tuple(o): (float(v), int(c)) for o, v, c in visited}
         else:  # 旧检查点只存 _visited 字典
             legacy = state.get("_visited") or {}
             self._visited = {
-                tuple(o): tuple(v) for o, v in legacy.items()  # type: ignore[misc]
+                tuple(o): tuple(v)
+                for o, v in legacy.items()  # type: ignore[misc]
             }
         archived = state.get("archived")
         if archived is not None:

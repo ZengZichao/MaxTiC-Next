@@ -169,6 +169,8 @@ def optimisation_locale(
                 if inc is None
                 else IncrementalValueComputer(edge, edge_keys, best_order).current_value
             )
+        if current is None:
+            current = value(order, edge, edge_keys)
         resumed_elapsed = loaded_ckpt.elapsed or 0.0
         resumed_iterations = getattr(loaded_ckpt, "iteration", 0) or 0
         rng.setstate(loaded_ckpt.rng_state)

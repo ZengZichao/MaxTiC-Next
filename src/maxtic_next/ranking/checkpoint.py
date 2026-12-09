@@ -81,8 +81,8 @@ class LocalSearchCheckpoint:
         self,
         current_order: List[str],
         best_order: List[str],
-        best_value: float,
-        current_value: float,
+        best_value: Optional[float],
+        current_value: Optional[float],
         elapsed: float,
         rng_state: Any,
         collector_state: Optional[Dict] = None,
@@ -122,8 +122,10 @@ class LocalSearchCheckpoint:
         ckpt = cls(
             current_order=data.get("current_order") or [],
             best_order=data.get("best_order") or [],
-            best_value=data.get("best_value"),
-            current_value=data.get("current_value"),
+            best_value=(float(data["best_value"]) if data.get("best_value") is not None else None),
+            current_value=(
+                float(data["current_value"]) if data.get("current_value") is not None else None
+            ),
             elapsed=float(data.get("elapsed") or 0.0),
             rng_state=_rng_state_from_json(data.get("rng_state")),
             collector_state=data.get("collector_state"),
@@ -151,7 +153,9 @@ def save_checkpoint(path: str, checkpoint: LocalSearchCheckpoint) -> None:
     os.replace(tmp_path, path)
 
 
-def load_checkpoint(path: str, fingerprint: Optional[str] = None) -> Optional[LocalSearchCheckpoint]:
+def load_checkpoint(
+    path: str, fingerprint: Optional[str] = None
+) -> Optional[LocalSearchCheckpoint]:
     """从文件加载检查点。
 
     Args:
@@ -241,7 +245,7 @@ class CheckpointManager:
         self,
         current_order: List[str],
         best_order: List[str],
-        best_value: float,
+        best_value: Optional[float],
         current_value: float,
         elapsed: float,
         rng: RandomWrapper,

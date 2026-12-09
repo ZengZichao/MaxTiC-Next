@@ -168,7 +168,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--version",
         action="version",
-        version=f"MaxTiC-Next {PACKAGE_VERSION}" + (f" ({revision_label})" if revision_label else ""),
+        version=f"MaxTiC-Next {PACKAGE_VERSION}"
+        + (f" ({revision_label})" if revision_label else ""),
     )
     parser.add_argument(
         "species_tree",

@@ -445,9 +445,7 @@ class ALEAdapter:
         self.cache_dir = cache_dir
         self.source = source
         self.quiet = quiet
-        self.reciprocal_subtraction = resolve_reciprocal_subtraction(
-            "ale", reciprocal_subtraction
-        )
+        self.reciprocal_subtraction = resolve_reciprocal_subtraction("ale", reciprocal_subtraction)
         # 现存物种（物种树叶子名），供端点合法性判断
         self.extant_species = set(species_tree.get_leaves_names())
         # 惰性缓存：label -> parent_label 映射（供 ProcessPoolExecutor worker 使用）
@@ -669,12 +667,8 @@ class ALEAdapter:
             )
 
         # 互反减法（等价原版，按家族分别处理）：ALE 默认执行，可在构造器/API 关闭。
-        apply_reciprocal_subtraction(
-            constraints_trf, self.reciprocal_subtraction, stats
-        )
-        apply_reciprocal_subtraction(
-            constraints_rec, self.reciprocal_subtraction, stats
-        )
+        apply_reciprocal_subtraction(constraints_trf, self.reciprocal_subtraction, stats)
+        apply_reciprocal_subtraction(constraints_rec, self.reciprocal_subtraction, stats)
         # 选择约束来源（rec / trf）
         chosen = constraints_rec if self.source == "rec" else constraints_trf
         for key, cnt in chosen.items():

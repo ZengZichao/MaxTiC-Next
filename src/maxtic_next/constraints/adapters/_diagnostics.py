@@ -222,9 +222,7 @@ def reciprocal_subtract(counts: Dict, audit: Optional[Dict] = None) -> None:
             counts[opp] = counts[opp] * 0
             if audit is not None:
                 audit["n_edges"] = int(audit.get("n_edges", 0)) + 1
-                audit["weight_removed"] = float(audit.get("weight_removed", 0.0)) + float(
-                    removed
-                )
+                audit["weight_removed"] = float(audit.get("weight_removed", 0.0)) + float(removed)
                 audit.setdefault("records", []).append(
                     {
                         "edge": k,
@@ -585,7 +583,11 @@ def finalize_adapter_diagnostics(
             f"本批输入含多种权重口径 {sorted(map(str, semantics))}，聚合后的权重不可通约。"
         )
     # 支持度是否整批可确立：任一文件不可确立即整批不可确立
-    established = [st.get("support_established") for st in per_file if st.get("support_established") is not None]
+    established = [
+        st.get("support_established")
+        for st in per_file
+        if st.get("support_established") is not None
+    ]
     if established:
         diag["support_established"] = all(bool(x) for x in established)
         if not diag["support_established"]:

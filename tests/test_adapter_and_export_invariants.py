@@ -115,9 +115,7 @@ def test_from_leaf_is_not_folded_into_uninformative(tmp_path):
 def _run(tmp_path, name, **kw):
     kw.setdefault("html_report", False)
     kw.setdefault("print_summary", False)
-    return api.rank(
-        TREE, [CONS], output_prefix=str(tmp_path / name), seed=42, **kw
-    )
+    return api.rank(TREE, [CONS], output_prefix=str(tmp_path / name), seed=42, **kw)
 
 
 def test_iteration_only_local_search_is_deterministic(tmp_path):
@@ -139,9 +137,9 @@ def test_iteration_only_local_search_is_deterministic(tmp_path):
     assert a.run_metadata["local_search_deterministic"] is True
     assert a.run_metadata["local_search_iterations"] == 200
     assert a.best_order == b.best_order
-    assert a.run_metadata["local_search_deterministic"] == b.run_metadata[
-        "local_search_deterministic"
-    ]
+    assert (
+        a.run_metadata["local_search_deterministic"] == b.run_metadata["local_search_deterministic"]
+    )
 
 
 def test_wall_clock_stop_is_not_marked_deterministic(tmp_path):

@@ -78,7 +78,6 @@ def test_local_search_actually_uses_the_rng(tmp_path):
     from maxtic_next.ranking.local_search import optimisation_locale
     from maxtic_next.ranking.value import value
 
-    labels = ["A", "B", "C", "D"]
     # 最优序是 A<B<C<D；其余方向都有权重，起点 C<D<A<B 必被违反
     edge = {
         "A,B": 5.0,

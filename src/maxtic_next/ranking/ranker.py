@@ -456,9 +456,7 @@ class Ranker:
         # 产物覆盖守卫的 run 令牌：由"进程 + 输入约束文件 + 输出前缀"组成。
         # 同一逻辑任务的重复运行共享它（可覆写自己刚写出的文件）；换了输入或前缀
         # 的独立任务则是新令牌，必须显式 --force 才能覆盖旧结果。
-        self._output_run_token = (
-            f"{os.getpid()}|{constraint_file}|{self.output_prefix}"
-        )
+        self._output_run_token = f"{os.getpid()}|{constraint_file}|{self.output_prefix}"
         # 供可选模块（MCMC）复用的边结构（run() 中赋值）
         self.edge: Dict[str, float] = {}
         self.edge_keys: List[str] = []
@@ -1034,10 +1032,7 @@ class Ranker:
                 stats_out=ls_stats,
                 stop_check=stop_check,
             )
-            if (
-                ls_stats.get("stop_reason") == "wall_clock"
-                and not ls_stats.get("cancelled")
-            ):
+            if ls_stats.get("stop_reason") == "wall_clock" and not ls_stats.get("cancelled"):
                 warnings.append(
                     "WARNING: --local-search > 0 本次实际由**墙钟**停止（默认策略"
                     " time_or_iterations），实际迭代次数依机器负载而变，因此固定 --seed"
@@ -1190,8 +1185,10 @@ class Ranker:
             if eff_burn_in > 0:
                 sampler.sample(eff_burn_in, burn_in=0, stop_check=stop_check)
                 mcmc_stopped_early = bool(getattr(sampler, "last_stopped_early", False))
-            mcmc_samples = [] if mcmc_stopped_early else sampler.sample(
-                eff_iters, thin=max(1, eff_thin), stop_check=stop_check
+            mcmc_samples = (
+                []
+                if mcmc_stopped_early
+                else sampler.sample(eff_iters, thin=max(1, eff_thin), stop_check=stop_check)
             )
             mcmc_stopped_early = mcmc_stopped_early or bool(
                 getattr(sampler, "last_stopped_early", False)
@@ -1244,9 +1241,7 @@ class Ranker:
                 mcmc_diagnostics_dict["n_recorded_samples"] = len(mcmc_samples)
                 mcmc_diagnostics_dict["n_unique_recorded"] = n_unique
                 mcmc_diagnostics_dict["chain_n_samples"] = chain_diag.get("n_samples")
-                mcmc_diagnostics_dict["chain_n_unique_samples"] = chain_diag.get(
-                    "n_unique_samples"
-                )
+                mcmc_diagnostics_dict["chain_n_unique_samples"] = chain_diag.get("n_unique_samples")
                 print(f"[MCMC] {MCMC_STATUS_NOTE}")
                 print(
                     "[MCMC] 口径声明：这是一条**初步实现**的 Metropolis–Hastings 链，"
@@ -1388,20 +1383,15 @@ class Ranker:
             "local_search_deterministic": (
                 (not run_local_search)
                 or (
-                    ls_stats.get("stop_reason") == "iteration_cap"
-                    and not ls_stats.get("cancelled")
+                    ls_stats.get("stop_reason") == "iteration_cap" and not ls_stats.get("cancelled")
                 )
             ),
             "local_search_stop_strategy": self.local_search_stop_strategy,
             "local_search_stop_reason": (
-                ls_stats.get("stop_reason")
-                if run_local_search
-                else "not_run"
+                ls_stats.get("stop_reason") if run_local_search else "not_run"
             ),
             "local_search_iterations_target": self.local_search_max_iterations,
-            "local_search_wall_clock_seconds": (
-                self.time_for_search if time_bounded else 0.0
-            ),
+            "local_search_wall_clock_seconds": (self.time_for_search if time_bounded else 0.0),
             # ：协作式取消是否真的在下层执行（stop_check 请求 vs 实际打断）
             "cancelled": bool(ls_stats.get("cancelled")) or bool(mcmc_stopped_early),
             "stop_check_requested": stop_check is not None,

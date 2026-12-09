@@ -274,8 +274,11 @@ def parse_reconciliation_report_detailed(
     stats["n_independent_samples"] = 0
     denominator = None
 
-    if n_declared and len(distinct_declared) == 1 and blocks == n_declared and (
-        blocks == 1 or _leaf_sets_consistent(block_leaf_sets)
+    if (
+        n_declared
+        and len(distinct_declared) == 1
+        and blocks == n_declared
+        and (blocks == 1 or _leaf_sets_consistent(block_leaf_sets))
     ):
         # 全部最优解都已打印：这才是可分解的支持度
         denominator = n_declared
@@ -284,8 +287,7 @@ def parse_reconciliation_report_detailed(
         stats["n_independent_samples"] = blocks
         if n_declared == 1:
             stats["support_basis"] = (
-                "报告声明并打印了唯一的 1 个最优解：count/1 即事件计数，"
-                "也是该解集上的完整计数。"
+                "报告声明并打印了唯一的 1 个最优解：count/1 即事件计数，也是该解集上的完整计数。"
             )
         else:
             stats["support_basis"] = (
@@ -357,9 +359,7 @@ def parse_reconciliation_report_detailed(
         stats["support_basis"] = "空报告：无事件、无样本。"
 
     stats["sample_denominator"] = denominator
-    stats["min_support_is_fractional"] = bool(
-        stats["support_established"] and denominator
-    )
+    stats["min_support_is_fractional"] = bool(stats["support_established"] and denominator)
 
     # 多块但叶子集合不一致的额外提示（与旧行为兼容：块间被按同一家族求和）
     if blocks > 1 and transfers and not _leaf_sets_consistent(block_leaf_sets):

@@ -87,7 +87,9 @@ class UnrecognizedInputError(ValueError):
     本异常携带全部未识别路径，供 CLI/API 原样列出。
     """
 
-    def __init__(self, message: str, unrecognized: List[str], recognized: Dict[str, List[str]]) -> None:
+    def __init__(
+        self, message: str, unrecognized: List[str], recognized: Dict[str, List[str]]
+    ) -> None:
         super().__init__(message)
         self.unrecognized = list(unrecognized)
         self.recognized = {k: list(v) for k, v in (recognized or {}).items()}
@@ -105,7 +107,9 @@ class IncompatibleMergeError(ValueError):
     def __init__(self, message: str, conflicts: Dict[str, List[str]], details) -> None:
         super().__init__(message)
         self.conflicts = {k: list(v) for k, v in (conflicts or {}).items()}
-        self.details = list(details or []) if isinstance(details, (list, tuple)) else dict(details or {})
+        self.details = (
+            list(details or []) if isinstance(details, (list, tuple)) else dict(details or {})
+        )
 
 
 def endpoint_convention(tool: str) -> Optional[str]:
@@ -559,7 +563,8 @@ def merge_constraint_sets(
     if messages:
         if not allow_incompatible:
             raise IncompatibleMergeError(
-                "拒绝合并不可通约的上游约束集：" + " ".join(messages)
+                "拒绝合并不可通约的上游约束集："
+                + " ".join(messages)
                 + " 如确需合并，请显式允许（API: allow_incompatible_merge=True；"
                 "CLI: --allow-incompatible-merge），并在结果中如实记录这一限制。",
                 conflicts,
