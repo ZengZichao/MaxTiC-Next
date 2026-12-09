@@ -1,5 +1,5 @@
 {% set name = "maxtic-next" %}
-{% set version = "0.2.1" %}
+{% set version = "0.3.0" %}
 
 package:
   name: {{ name|lower }}
@@ -7,8 +7,8 @@ package:
 
 source:
   url: https://github.com/ZengZichao/MaxTiC-Next/archive/v{{ version }}.tar.gz
-  # SHA256 of the GitHub v0.2.1 archive (tag pushed 2026-11-10).
-  sha256: 6ddc2b1088585232c0802f435821c3e11e74323b450e46928c2a306df8ae5200
+  # SHA256 of the GitHub v0.3.0 archive (release published 2026-12-09).
+  sha256: 34e21b905b0ffb8d60fc77501d00486f7218bf02efa010204379f7ba875e2dce
 
 build:
   number: 0
