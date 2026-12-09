@@ -78,6 +78,7 @@ re-run analyses.
   and citation metadata.
 - `SOURCE_MANIFEST.json` records a SHA-256 for every source file and a single
   source-tree digest.
+- The bioconda recipe now points to the v0.3.0 source archive.
 
 ## [0.2.1] - 2026-11-11
 
