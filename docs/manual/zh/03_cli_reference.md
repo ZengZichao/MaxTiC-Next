@@ -19,7 +19,7 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [选项]
 
 | 参数 | 说明 |
 |------|------|
-| `--version` | 打印 `MaxTiC-Next <版本>` 后退出 0（当前 `MaxTiC-Next 0.2.1`） |
+| `--version` | 打印 `MaxTiC-Next <版本>` 后退出 0（当前 `MaxTiC-Next 0.3.0`） |
 | `-h`, `--help` | 打印完整参数列表 |
 
 ## 3.1 核心排序参数（等价原版）
@@ -96,7 +96,7 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [选项]
 每次适配器转换结束打印一行，字段固定：
 
 ```
-[tool] donor 端点约定=<parent_of_donor|donor_itself> 权重口径=<support_over_declared_samples|support_over_replicate_blocks|integer_count|posterior_frequency> 分母=<N|不可确立> 端点命中率=NN.N% | 文件=N 块=N 转移=N 保留=N 丢弃[标签不匹配=N, 支持度=N, 家族规模=N, 家族规模探测失败=N, 自环=N]
+[tool] donor 端点约定=<parent_of_donor|donor_itself> 权重口径=<support_over_printed_solutions|support_over_replicate_blocks|event_count_in_printed_solution|integer_count|posterior_frequency> 分母=<N|不可确立> 声明解数=N 打印解数=N 互反减法=<已执行(扣除 W)|未执行> 端点命中率=NN.N% | 文件=N 块=N 转移=N 保留=N 丢弃[标签不匹配=N, 支持度=N, 家族规模=N, 家族规模探测失败=N, 自环=N]
 ```
 
 - `donor 端点约定`：ALE 取 `parent_of_donor`（供体的父节点），RANGER-DTLx/ARTra/ecceTERA/
@@ -138,7 +138,7 @@ $ maxtic-next species.tree selfloop.dtl --from ranger --d 1
 ```
 $ maxtic-next species.tree selfloop.uml_rec --from ale
 [ale] 约束口径：source=trf（trf=转移事件 parent(donor)->receptor，ALE 官方 MaxTiC 集成口径），供体端点约定=parent_of_donor，产出边数=2，总权重=2.0
-[ale] donor 端点约定=parent_of_donor 权重口径=support_over_declared_samples 分母=1 端点命中率=100.0% | 文件=1 块=1 转移=2 保留=2 丢弃[标签不匹配=0, 支持度=0, 家族规模=0, 家族规模探测失败=0, 自环=1]
+[ale] donor 端点约定=parent_of_donor 权重口径=support_over_declared_samples 分母=1 声明解数=1 打印解数=1 互反减法=已执行(扣除 0) 端点命中率=100.0% | 文件=1 块=1 转移=2 保留=2 丢弃[标签不匹配=0, 支持度=0, 家族规模=0, 家族规模探测失败=0, 自环=1]
 selfloop.uml_rec
 tree with  5 internal nodes
 2.0 total weight of constraints from transfers
@@ -285,7 +285,11 @@ NOTE: 上述丢弃中有 1 条是**自环约束**（donor == receptor，其拓�
 | `--incremental` / `--no-incremental` | — | **开** | 增量打分：局部搜索每次区间旋转仅算增量 O(b−a)，远优于全量 O(\|E\|)。默认开启（`values` 与三个 TSV 与全量逐项一致、本机实测 5.5–9.7×；**交付序同分可不同**，口径见 08 章 8.5）；`--no-incremental` 退回原版全量口径 |
 | `--checkpoint <路径>` | str | 无 | 检查点文件；搜索中断后可续跑（仅 `--local-search>0` 生效） |
 | `--checkpoint-interval` | float > 0 | `60.0` | 检查点自动保存间隔（秒） |
-| `--local-search-max-iters` | int ≥ 0 | `0` | **局部搜索迭代次数上限**（0 = 只受 `--ls` 时长约束）。设为正数可让固定 `--seed` 的局部搜索路径**跨机器可复现** |
+| `--local-search-max-iters` | int ≥ 0 | `0` | **局部搜索迭代次数上限**（0 = 只受 `--ls` 时长约束）。只有配合 `--local-search-stop iterations`（纯迭代模式）才保证跨机器可复现；默认的 `time_or_iterations` 策略仍是"墙钟或迭代先到为准" |
+| `--local-search-stop` | `time_or_iterations` / `iterations` / `time` | `time_or_iterations` | 局部搜索停止策略。`iterations` 是纯迭代模式：墙钟不参与停止判断，只按 `--local-search-max-iters` 停；实际停止原因记入 `run_metadata["local_search_stop_reason"]` |
+| `--allow-unrecognized-inputs` | flag | 关 | `--from-auto` 时显式允许跳过无法识别的输入；默认任一输入无法识别即报错并列出全部路径 |
+| `--allow-incompatible-merge` | flag | 关 | 混合格式合并时显式允许"供体端点层级/权重口径不一致"的合并；默认拒绝 |
+| `--reciprocal-subtraction` / `--no-reciprocal-subtraction` | flag | 按工具 | 是否对互反转移做减法。只有 ALE 默认开启；其余四个适配器默认保留上游计数/频率 |
 
 ## 3.8 可复现性的准确边界
 
@@ -293,12 +297,14 @@ NOTE: 上述丢弃中有 1 条是**自环约束**（donor == receptor，其拓�
 |------|--------------------------|------|
 | 默认（`--ls 0`） | **是**，逐字节可复现 | 三启发式与输出全部由 `seed` 决定的随机流驱动；约束行乱序、多文件顺序均不影响产物 |
 | `--ls > 0` 且未设迭代上限 | **不保证跨机器复现** | 停止条件是**墙钟时长**，迭代次数依机器负载而变。程序会主动在 stdout 末尾打出一条 WARNING 说明这点 |
-| `--ls > 0` + `--local-search-max-iters N` | **是**（同一 Python/平台下） | 迭代次数确定，随机流消耗确定；这是需要确定性搜索时的正确做法 |
+| `--ls`（任意）+ `--local-search-stop iterations --local-search-max-iters N` | **是**（同一 Python/平台下） | 纯迭代模式：墙钟不参与停止，迭代次数与随机流消耗确定；这是需要确定性搜索时的正确做法 |
+| `--local-search 0` + `--local-search-max-iters N` | **是** | 不设墙钟预算的纯迭代运行（等价于把 `--ls` 当作关闭墙钟） |
 | `--r 1` / `--r 2` | 由 `--seed` 决定 | 随机化会改变数据本身，因此“与默认路径一致”无从谈起，但同种子仍自洽可复现 |
 
-> 换言之：手册与 README 过去笼统承诺的“固定 `--seed` 可复现”，
-> 准确表述是**“默认路径（`--ls 0`）可复现；`--ls > 0` 需要
-> `--local-search-max-iters` 才跨机器可复现”**。
+> 换言之：准确表述是**“默认路径（`--ls 0`）可复现；任何带墙钟的局部搜索只有在
+> 实际由迭代上限停止时才确定——请用 `--local-search-stop iterations`”**。
+> 结果元数据记录 `local_search_stop_reason`（`iteration_cap` / `wall_clock` /
+> `cancelled` / `completed`），`local_search_deterministic` 由**实际停止原因**决定。
 
 ## 3.9 常用命令速查
 

@@ -60,6 +60,8 @@ from maxtic_next.constraints.adapters._diagnostics import (
     new_diagnostics,
     passes_support,
     reciprocal_subtract,
+    resolve_reciprocal_subtraction,
+    apply_reciprocal_subtraction,
     weight_and_support,
 )
 from maxtic_next.constraints.adapters._recon_report import (
@@ -120,6 +122,7 @@ class RangerDTLAdapter:
         source: str = "transfer",
         min_endpoint_hit_rate: float = DEFAULT_MIN_ENDPOINT_HIT_RATE,
         quiet: bool = False,
+        reciprocal_subtraction: Optional[bool] = None,
     ) -> None:
         """初始化适配器。
 
@@ -135,6 +138,11 @@ class RangerDTLAdapter:
             source: 约束来源（接口一致性，始终使用转移事件）。
             min_endpoint_hit_rate: 端点命中率低于该值时告警（默认 0.5）；
                 命中率为 0 直接报错。``<= 0`` 关闭守卫。
+            reciprocal_subtraction: 是否对互反转移做减法。``None``（默认）
+                按工具取值：RANGER-DTLx **不**做（保留上游给出的计数/频率；同一
+                转移在不同最优解或后验样本中双向出现是常态），只有 ALE 路径
+                沿用原版 ``constraints_from_reconciliations.py`` 的约定。
+                诊断记录实际取值与扣除权重，便于审计。
             quiet: 不打印 stderr 摘要（诊断仍随结果返回）。
         """
         self.min_support = min_support
@@ -143,11 +151,14 @@ class RangerDTLAdapter:
         self.source = source
         self.min_endpoint_hit_rate = min_endpoint_hit_rate
         self.quiet = quiet
+        self.reciprocal_subtraction = resolve_reciprocal_subtraction(
+            "ranger", reciprocal_subtraction
+        )
 
     @staticmethod
-    def _reciprocal_subtract(counts: Dict[str, int]) -> None:
+    def _reciprocal_subtract(counts: Dict[str, int], audit: Optional[Dict] = None) -> None:
         """互反减法（委托共用实现，含自环不抵消的修正，见 ``_diagnostics``）。"""
-        reciprocal_subtract(counts)
+        reciprocal_subtract(counts, audit)
 
     def _merge_payload(
         self,
@@ -175,7 +186,7 @@ class RangerDTLAdapter:
             stats["family_size_probe_ok"] = family_size > 0
         stats["files_seen"] = 1
         cset.diagnostics.setdefault("files", []).append(stats)
-        self._reciprocal_subtract(transfers)
+        apply_reciprocal_subtraction(transfers, self.reciprocal_subtraction, stats)
         for key, cnt in transfers.items():
             if cnt <= 0:
                 # 互反对完全抵消（原版口径），单独计数不静默
@@ -296,6 +307,7 @@ def convert_from_ranger_dtl(
     parallel: str = "process",
     min_endpoint_hit_rate: float = DEFAULT_MIN_ENDPOINT_HIT_RATE,
     quiet: bool = False,
+    reciprocal_subtraction: Optional[bool] = None,
 ) -> ConstraintSet:
     """便捷函数：把 Ranger-DTL 文件列表转换为 ``ConstraintSet``。
 
@@ -311,6 +323,8 @@ def convert_from_ranger_dtl(
         parallel: 并行模式，``"process"``（默认）或 ``"thread"``。
         min_endpoint_hit_rate: 端点命中率告警阈值（默认 0.5；0 命中必报错）。
         quiet: 不打印 stderr 摘要。
+        reciprocal_subtraction: 是否对互反转移做减法；``None``
+            表示按工具默认值（本适配器默认**不**做）。
 
     Returns:
         统一 ``ConstraintSet``。
@@ -322,6 +336,7 @@ def convert_from_ranger_dtl(
         source=source,
         min_endpoint_hit_rate=min_endpoint_hit_rate,
         quiet=quiet,
+        reciprocal_subtraction=reciprocal_subtraction,
     )
     return adapter.convert(
         species_tree,

@@ -97,9 +97,12 @@ class TestConvertFromEcceTERA:
         assert len(convert_from_eccetera(species, [XML], min_family_size=6)) == 0
         assert len(convert_from_eccetera(species, [XML], min_family_size=5)) == 1
 
-    def test_high_min_support_filters(self):
+    def test_high_min_support_does_not_delete_counts(self):
         species = _read_tree(SPECIES)
-        assert len(convert_from_eccetera(species, [XML], min_family_size=0, min_support=2.0)) == 0
+        # 单个打印解 / 整数计数口径：min_support 不是 [0,1] 阈值，不得静默删除
+        kept = convert_from_eccetera(species, [XML], min_family_size=0, min_support=2.0)
+        assert len(kept) == 1
+        assert kept.diagnostics["min_support_is_fractional"] is False
 
     def test_empty_file_list(self):
         species = _read_tree(SPECIES)

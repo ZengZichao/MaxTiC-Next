@@ -80,7 +80,7 @@ def _assert_linear_extension(order, tree):
 # ======================================================================
 # 非二叉物种树：无条件守卫
 # ======================================================================
-class TestB1BinaryTreePrecondition:
+class TestBinaryTreePrecondition:
     def test_three_children_root_no_longer_crashes_with_index_error(self, tmp_path):
         path = _write(str(tmp_path / "poly.tree"), "((A:1,B:1)1:1,(C:1,D:1)2:1,(E:1,F:1)3:1)0;")
         cons = _write(str(tmp_path / "c.tsv"), "1 2 1.0\n")
@@ -126,7 +126,7 @@ class TestB1BinaryTreePrecondition:
 # ======================================================================
 # run() 幂等
 # ======================================================================
-class TestB2Idempotency:
+class TestRunIdempotency:
     def test_two_runs_on_same_ranker_are_identical(self, tmp_path):
         tree = read_newick_file(TREE)
         cset = read_constraints_file(CONS)
@@ -206,7 +206,7 @@ class TestB2Idempotency:
 # ======================================================================
 # MCMC：不再过度宣称 + 参数可复现/可用
 # ======================================================================
-class TestB3McmcHonestDefaults:
+class TestMcmcHonestDefaults:
     def test_zero_iterations_is_rejected_not_zero_division(self, tmp_path):
         with pytest.raises(ValueError, match="mcmc-iters"):
             _run(tmp_path, TREE, CONS, mcmc=True, mcmc_iters=0)
@@ -265,7 +265,7 @@ class TestB3McmcHonestDefaults:
 # ======================================================================
 # --dry-run 退出码来自结构化字段
 # ======================================================================
-class TestB4DryRunExitCode:
+class TestDryRunExitCode:
     def test_valid_input_exits_zero(self, tmp_path, capsys):
         """合法输入的 --dry-run 必须**不**触发非零退出。"""
         prefix = str(tmp_path / "dry")
@@ -307,7 +307,7 @@ class TestB4DryRunExitCode:
 # ======================================================================
 # 权重非有限 / 负权重
 # ======================================================================
-class TestB5WeightValidation:
+class TestWeightValidation:
     @pytest.mark.parametrize(
         "token,expect",
         [
@@ -360,7 +360,7 @@ class TestB5WeightValidation:
 # ======================================================================
 # 重复叶子名
 # ======================================================================
-class TestB6DuplicateLeafNames:
+class TestDuplicateLeafNames:
     def test_error_names_the_duplicated_label(self, tmp_path):
         path = _write(str(tmp_path / "dup.tree"), "((A:1,B:2)ab:1,(A:1,C:2)cd:1)root;")
         cons = _write(str(tmp_path / "c.tsv"), "ab A 2.0\n")
@@ -390,7 +390,7 @@ class TestB6DuplicateLeafNames:
 #  /  /  / ：对外口径（另见 tests/test_reference_equivalence.py）
 # ======================================================================
 class TestReportingMetrics:
-    def test_m1_uninformative_denominator(self, tmp_path, capsys):
+    def test_uninformative_denominator(self, tmp_path, capsys):
         res = api.rank(
             TREE,
             CONS,
@@ -405,7 +405,7 @@ class TestReportingMetrics:
         assert f"{expected:.1f}%" in out
         assert expected > 13.8 and expected < 13.9
 
-    def test_m5_statistics_close_after_thresholding(self, tmp_path, capsys):
+    def test_statistics_close_after_thresholding(self, tmp_path, capsys):
         cons = _write(str(tmp_path / "ts.tsv"), "61 67 1.0\n62 45 0.1\n40 46 0.05\n")
         r0 = api.rank(
             TREE,
@@ -444,7 +444,7 @@ class TestReportingMetrics:
         out = capsys.readouterr().out
         assert "不是「完美时间一致性」" in out
 
-    def test_m17_partial_and_informative_agree_on_big_weight(self, tmp_path):
+    def test_partial_and_informative_agree_on_big_weight(self, tmp_path):
         """：同一约束不得在两个产物里口径相反。"""
         cons = _write(str(tmp_path / "big.tsv"), "61 67 200000.0\n")
         res = api.rank(
@@ -761,7 +761,7 @@ class TestAdapterDryRun:
 # 默认值口径与细节守卫
 # ======================================================================
 class TestDefaultsAndMinorGuards:
-    def test_m2_cli_defaults_come_from_config(self):
+    def test_cli_defaults_come_from_config(self):
         args = build_parser().parse_args([TREE, CONS])
         assert args.seed == DEFAULT_SEED
         assert args.temperature == DEFAULT_TEMPERATURE
@@ -770,7 +770,7 @@ class TestDefaultsAndMinorGuards:
         assert args.min_transfer_distance == DEFAULT_MIN_TRANSFER_DIST
         assert args.threshold_constraints == DEFAULT_THRESHOLD_CONSTRAINTS
 
-    def test_m3_wrapped_newick_parses(self, tmp_path):
+    def test_wrapped_newick_parses(self, tmp_path):
         path = _write(
             str(tmp_path / "wrapped.tree"),
             "(((A:1,B:1)1:1,\n  (C:1,D:1)2:1)3:1,\n (E:1,F:1)4:1)5;\n",
@@ -779,20 +779,20 @@ class TestDefaultsAndMinorGuards:
         assert sorted(tree.internal_node_labels()) == ["1", "2", "3", "4", "5"]
         assert len(tree.get_leaves_names()) == 6
 
-    def test_m4_empty_newick_file_clear_error(self, tmp_path):
+    def test_empty_newick_file_clear_error(self, tmp_path):
         path = _write(str(tmp_path / "empty.tree"), "\n   \n")
         with pytest.raises(ValueError) as exc:
             read_newick_file(path)
         assert "empty.tree" in str(exc.value) and "空" in str(exc.value)
 
-    def test_m5_nhx_numeric_token_keeps_string_label(self, tmp_path):
+    def test_nhx_numeric_token_keeps_string_label(self, tmp_path):
         tree = Tree()
         tree.read_newick("((A:1,B:1)[&&NHX:85]:1,(C:1,D:1)2:1)0;")
         labels = tree.internal_node_labels()
         assert all(isinstance(l, str) for l in labels), labels
         assert "85" in labels
 
-    def test_m6_quoted_names_and_whitespace_stripped(self):
+    def test_quoted_names_and_whitespace_stripped(self):
         tree = Tree()
         tree.read_newick("(('sp-1':1,\"sp 2\":2) 7 :1,(sp3:1,sp4:1)8:1)9;")
         leaves = tree.get_leaves_names()
@@ -800,7 +800,7 @@ class TestDefaultsAndMinorGuards:
         assert "'sp-1'" not in leaves
         assert "7" in tree.internal_node_labels()  # 内部标签两侧空白被剥离
 
-    def test_m6_bom_files_read_cleanly(self, tmp_path):
+    def test_bom_files_read_cleanly(self, tmp_path):
         tree_path = str(tmp_path / "bom.tree")
         with open(tree_path, "w", encoding="utf-8-sig") as fh:
             fh.write("((A:1,B:1)1:1,C:1)2;\n")
@@ -813,12 +813,12 @@ class TestDefaultsAndMinorGuards:
         assert cset.constraints[0].donor == "61"
         assert "\ufeff" not in cset.constraints[0].donor
 
-    def test_m16_inline_comment_supported_and_errors_have_line_numbers(self, tmp_path):
+    def test_inline_comment_supported_and_errors_have_line_numbers(self, tmp_path):
         cons = _write(str(tmp_path / "inline.tsv"), "61 67 15.48 # 这条带注释\n62 45 3.0\n")
         cset = read_constraints_file(cons)
         assert [c.weight for c in cset.constraints] == [15.48, 3.0]
 
-    def test_m9_checkpoint_missing_best_value_does_not_poison_search(self, tmp_path):
+    def test_checkpoint_missing_best_value_does_not_poison_search(self, tmp_path):
         """检查点缺 best_value 时回退到实算值，而不是把 None 带进浮点比较。"""
         from maxtic_next.ranking import local_search as ls
         from maxtic_next.ranking.checkpoint import LocalSearchCheckpoint
@@ -849,7 +849,7 @@ class TestDefaultsAndMinorGuards:
         assert sorted(order) == ["a", "b", "c"]
         assert not os.path.exists(path)  # 搜索完成后清理
 
-    def test_m11_deep_tree_does_not_recursion_error(self, tmp_path):
+    def test_deep_tree_does_not_recursion_error(self, tmp_path):
         """：1200 个内部节点的 caterpillar 树不得 ``RecursionError``。
 
         遍历（``Tree.get_leaves`` / ``Tree._write`` / ``opt`` / ``maximum_distance`` /
@@ -883,7 +883,7 @@ class TestDefaultsAndMinorGuards:
         assert len(res.best_order) == n
         assert res.similarity_to_input >= 0.0  # 相似度不得为负
 
-    def test_m13_random_distribution_file_is_reported(self, tmp_path):
+    def test_random_distribution_file_is_reported(self, tmp_path):
         res = api.rank(
             TREE,
             CONS,
@@ -899,7 +899,7 @@ class TestDefaultsAndMinorGuards:
         with open(dist, encoding="utf-8") as fh:
             assert len(fh.read().strip().splitlines()) == 12
 
-    def test_m16_multi_file_prefix_is_announced(self, tmp_path, capsys):
+    def test_multi_file_prefix_is_announced(self, tmp_path, capsys):
         """：多约束文件时"产物前缀只体现第一个文件"必须**说出来**。
 
         声明走 **stderr** 且与 ``print_summary`` 无关（即"stderr notice"）：
@@ -929,7 +929,7 @@ class TestDefaultsAndMinorGuards:
         cap2 = capsys.readouterr()
         assert "个约束文件" not in cap2.err and "个约束文件" not in cap2.out
 
-    def test_m20_local_search_repro_note_is_stderr_only(self, capsys):
+    def test_wall_clock_local_search_repro_note_is_stderr_only(self, capsys):
         """: 墙钟局部搜索的"复现配方" NOTE 只能进 stderr，不得进 stdout。
 
         ``ranker`` 把本次实际迭代数回灌成 ``--local-search-max-iters N`` 建议时，
@@ -953,7 +953,7 @@ class TestDefaultsAndMinorGuards:
         assert "WARNING: --local-search > 0" in cap.out, "文档承诺的 stdout 告警缺失"
         assert "WARNING: --local-search > 0" not in cap.err
 
-    def test_m20_iteration_capped_run_emits_no_wallclock_note(self, capsys):
+    def test_iteration_capped_run_emits_no_wallclock_note(self, capsys):
         """显式给定迭代上限时，墙钟相关文案一条都不该出现。"""
         api.rank(
             TREE,
@@ -969,21 +969,21 @@ class TestDefaultsAndMinorGuards:
             assert "跨机器复现请改用" not in text
             assert "WARNING: --local-search > 0" not in text
 
-    def test_m19_auto_format_is_sniffed_only_once(self, tmp_path, monkeypatch):
+    def test_auto_format_is_sniffed_only_once(self, tmp_path, monkeypatch):
         from maxtic_next.constraints.adapters import registry
 
         calls = {"n": 0}
-        original = registry.detect_formats
+        original = registry.partition_by_format
 
         def counting(paths):
             calls["n"] += 1
             return original(paths)
 
-        monkeypatch.setattr(registry, "detect_formats", counting)
+        monkeypatch.setattr(registry, "partition_by_format", counting)
         tree = _write(str(tmp_path / "sp3.tree"), "(((A:1,B:1)1:1,(C:1,D:1)2:1)3:1,(E:1,F:1)4:1)5;")
         recon = _write(str(tmp_path / "r.dtl"), "Mapping --> 1 A\nRecipient --> 2\n")
         api.rank(tree, [recon], from_tool="auto", dry_run=True, print_summary=False)
-        assert calls["n"] == 1, f"同一批文件被嗅探 {calls['n']} 次（M19 回归）"
+        assert calls["n"] == 1, f"同一批文件被嗅探 {calls['n']} 次"
 
     def test_n1_no_dead_imports_in_touched_modules(self):
         import importlib
@@ -1001,9 +1001,11 @@ class TestDefaultsAndMinorGuards:
         with pytest.raises(SystemExit) as exc:
             cli_main(["--version"])
         assert exc.value.code == 0
-        assert "MaxTiC-Next" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "MaxTiC-Next" in out
+        assert "MaxTiC-Next 0.3.0" in out
 
-    def test_m1_path_cache_declares_itself_unwired(self):
+    def test_path_cache_declares_itself_unwired(self):
         from maxtic_next.tree import cache
 
         doc = cache.__doc__ or ""
@@ -1073,7 +1075,7 @@ def _opt_recursive(tree, node, degre_entrant, edge, rng):
 
 
 @pytest.mark.parametrize("n_internal", [1, 2, 3, 5, 8, 12])
-def test_m11_iterative_traversals_match_recursive_reference(n_internal):
+def test_iterative_traversals_match_recursive_reference(n_internal):
     """随机二叉树 + caterpillar 上，迭代版与递归版产出同序、同随机数消耗。"""
     import random as _random
 
@@ -1125,7 +1127,7 @@ def test_m11_iterative_traversals_match_recursive_reference(n_internal):
 # ======================================================================
 # ：stdout 与原版逐行/逐空格对齐（除已记录偏离外）
 # ======================================================================
-def test_m12_whitespace_matches_original_print():
+def test_whitespace_matches_original_print():
     from maxtic_next.io.output import format_summary
     from maxtic_next.ranking.ranker import Result
 

@@ -34,19 +34,17 @@ m3 = LCA[g1, g4]: Transfer, Mapping --> 61, Edge, Parent = 65, Recipient --> 62
 > (`tests/data/ranger_dtl_example/FAM1.dtl`) are recognized.
 
 A file may contain multiple `Reconciliation for Gene Tree N` blocks.
-⚠️ **The block count is not the sampling denominator**: upstream prints one block header
-per input **gene tree** — a block is another tree, not another sample. The support
-denominator now prefers the count **declared by the report itself**,
-`Total number of optimal solutions: N`
-(`weight_semantics = support_over_declared_samples`);
-when the report declares **several** values (RANGER-DTLx prints one line per gene tree),
-the **maximum** is used as the denominator and a warning is recorded; only when there is
-more than one block and all blocks share an identical leaf set (genuinely repeated
-reconciliations of the same family) does it fall
-back to `support_over_replicate_blocks` (ecceTERA does not check the leaf set of its
-blocks, see [eccetera.en.md](eccetera.en.md) §2); when neither holds, weights are emitted as
-**integer counts** (`integer_count`), and it is made explicit that the
-`--ale-min-support` threshold then **has no [0,1] support semantics**.
+⚠️ **The block count is not a sampling denominator, and a declared optimal-solution
+count is not an observed sample count**: upstream prints one block header per input
+**gene tree** — a block is another tree, not another sample. `count / N` is
+`support_over_printed_solutions` only when the number of optimal solutions actually
+printed one by one equals the declared `Total number of optimal solutions: N` (unique
+declared value, identical leaf sets). The typical RANGER-DTLx output prints one
+representative solution while declaring N optimal solutions; the unprinted solutions were
+never observed, so the weight is the **event count inside the printed solution**
+(`event_count_in_printed_solution`) and `min_support` removes no event with count > 0.
+With several blocks sharing one leaf set it may fall back to
+`support_over_replicate_blocks`; otherwise weights are `integer_count`.
 
 > **Format verified**: this adapter parses exactly the `Mapping --> / Recipient -->`
 > records RANGER-DTLx really writes out; the fields were checked item by item against

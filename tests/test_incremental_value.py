@@ -106,8 +106,9 @@ def test_degenerate_moves_are_safe() -> None:
     inc = IncrementalValueComputer(EDGE, KEYS, ORDER)
     assert inc.trial_value(1, 1) == pytest.approx(inc.current_value)
     two = IncrementalValueComputer(EDGE, KEYS, ["1", "2"])
-    assert two.trial_value(0, 1) == pytest.approx(two.current_value) or True
-    two.commit_move(0, 1)
+    # 把 "1" 移到 "2" 之后会违反边 "1,2"(1.5)，故试算值不是当前值
+    assert two.trial_value(0, 1) == pytest.approx(1.5)
+    assert two.commit_move(0, 1) == pytest.approx(1.5)
     assert two.order == ["2", "1"]
     tiny = IncrementalValueComputer(EDGE, KEYS, ["1"])
     assert tiny.current_value == pytest.approx(0.0)

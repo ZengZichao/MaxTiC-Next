@@ -25,14 +25,32 @@ from typing import Iterable, List, Tuple
 
 from maxtic_next.config import DEFAULT_OUTPUT_STYLE, OUTPUT_SUFFIXES
 
-# 本进程已写出（因而可覆写）的产物路径集合。
-# 语义：同一次运行内重跑（例如对同一 Ranker 连续调用 ``run()``）允许覆写自己
-# 刚刚产出的文件；跨进程覆盖用户已有产物必须显式 ``force=True``。
-_WRITTEN_BY_THIS_PROCESS: set = set()
+# 本次运行已写出（因而可覆写）的产物路径集合。
+#
+# 语义是 **run-scoped**：每次 ``Ranker.run()`` 开始时清空，只有
+# 同一次逻辑运行内（三件套 + 可选 HTML 报告 + 随机分布表）允许覆写自己刚写出的
+# 文件。旧实现用"进程级"登记：长期驻留的 API 进程里，前一次任务写过的路径会被
+# 后一次独立任务无 ``--force`` 覆盖。
+#: 产物路径 -> 写出它的逻辑运行令牌。
+#: 同一个逻辑任务（相同进程 + 相同输入 + 相同输出前缀）的重复运行共享令牌，
+#: 因此仍可覆写自己写出的文件；换了输入或前缀的独立任务则是新令牌，必须显式
+#: ``--force`` 才能覆盖旧结果。
+_WRITTEN_BY_THIS_PROCESS: dict = {}
+_CURRENT_RUN_TOKEN: object = object()
+
+
+def begin_output_run(token: object = None) -> None:
+    """开始一次新的逻辑运行（只切换令牌，不清空历史登记）。
+
+    Args:
+        token: 运行令牌；``None`` 表示生成一个一次性令牌（等价于"新任务"）。
+    """
+    global _CURRENT_RUN_TOKEN
+    _CURRENT_RUN_TOKEN = object() if token is None else token
 
 
 def reset_output_ownership_for_testing() -> None:
-    """清空"本进程已写出"登记（仅供测试使用）。"""
+    """清空"本次运行已写出"登记（仅供测试使用）。"""
     _WRITTEN_BY_THIS_PROCESS.clear()
 
 
@@ -56,7 +74,8 @@ def _ensure_not_overwritten(path: str, force: bool) -> None:
     否则相对前缀在同一进程内重跑时会被误判为"别人的既有结果"。
     """
     key = os.path.abspath(path)
-    if os.path.exists(path) and key not in _WRITTEN_BY_THIS_PROCESS and not force:
+    owned = _WRITTEN_BY_THIS_PROCESS.get(key) == _CURRENT_RUN_TOKEN
+    if os.path.exists(path) and not owned and not force:
         raise FileExistsError(
             f"输出文件已存在：{path}\n"
             "为避免静默覆盖既有结果，已中止。请改用 -p/--output-prefix 指定其它前缀，"
@@ -82,7 +101,7 @@ def _write_atomic(path: str, body: str) -> None:
         except OSError:
             pass
         raise
-    _WRITTEN_BY_THIS_PROCESS.add(os.path.abspath(path))
+    _WRITTEN_BY_THIS_PROCESS[os.path.abspath(path)] = _CURRENT_RUN_TOKEN
 
 
 def _atomic_dump(path: str, lines: Iterable[str], force: bool = False) -> None:
@@ -139,9 +158,38 @@ def write_three_files(
     conflicting_file = prefix + suf_conflicting
     partial_file = prefix + suf_partial
 
-    _atomic_dump(informative_file, informative_lines, force=force)
-    _atomic_dump(conflicting_file, conflicting_lines, force=force)
-    _atomic_dump(partial_file, partial_lines, force=force)
+    # 三文件是一个**整体产物**：先预检全部目标，再全部写成临时文件，最后统一
+    # 提交（os.replace）。这样"第二个文件已存在/写入失败"不会留下只写了一半的结果集
+    # （整组事务）。
+    targets = [
+        (informative_file, informative_lines),
+        (conflicting_file, conflicting_lines),
+        (partial_file, partial_lines),
+    ]
+    for path, _lines in targets:
+        _ensure_not_overwritten(path, force)
+
+    staged: List[Tuple[str, str]] = []
+    try:
+        for path, lines in targets:
+            _ensure_parent_dir(path)
+            parent = os.path.dirname(os.path.abspath(path))
+            fd, tmp_path = tempfile.mkstemp(prefix=".maxtic-tmp-", dir=parent)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("".join(line + "\n" for line in lines))
+                fh.flush()
+                os.fsync(fh.fileno())
+            staged.append((tmp_path, path))
+        for tmp_path, path in staged:
+            os.replace(tmp_path, path)
+            _WRITTEN_BY_THIS_PROCESS[os.path.abspath(path)] = _CURRENT_RUN_TOKEN
+    except BaseException:
+        for tmp_path, _path in staged:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
     return informative_file, conflicting_file, partial_file
 
 
@@ -155,16 +203,16 @@ __all__ = ["write_three_files", "write_aux_file", "write_text_file_atomic", "for
 
 
 def _g(x: float) -> str:
-    """按原版 ``str(float)`` 的方式格式化浮点数（Python 2/3 均为最短往返表示）。
+    """按原版 ``str(float)`` 的**数值内容**格式化浮点数。
 
-    原版 ``MaxTiC.py``（Python 2）的 ``print`` 对浮点使用 ``str()``，
-    Python 2 与 Python 3 的 ``str(float)`` 行为一致：都采用**最短往返（shortest
-    round-trip）**表示。例如 ``str(50.0)`` 在 Py2/Py3 都得到 ``'50.0'``，
-    与原版 stdout **逐字节一致**。
+    **注意**：Python 2 与 Python 3 的 ``str(float)`` 并不完全一致。Python 2 的
+    ``str()`` 使用 ``repr`` 的 12 位有效数字截断（例如 ``str(1/3.0)`` 得到
+    ``'0.333333333333'``），Python 3 使用最短往返表示（``'0.3333333333333333'``）。
+    因此"与原版 stdout 逐字节一致"只对**整数和有限位小数**成立；真实 Python 2
+    对照应使用数值容差比较，而不是预设字节相等。
 
-    注意 ``"%.12g" % x`` 会偏离原版：``"%.12g" % 50.0`` 得到 ``'50'``、
-    大数可能被科学计数法表示，都会破坏与原版的字节级等价。因此这里严格使用
-    ``str(x)`` 复刻原版 ``print`` 的浮点显示。
+    这里保留 ``str(x)``：在本项目已比较的两个实例上，所有目标值都是两位小数，
+    两种实现给出相同文本；``"%.12g"`` 会改变 50.0 → "50" 等格式，反而破坏基线。
     """
     return str(x)
 

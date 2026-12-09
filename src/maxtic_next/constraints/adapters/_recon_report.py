@@ -35,19 +35,30 @@ receptor）。
 
 权重口径
 -------------------------------------
-**"输出块数"不是采样分母**。RANGER-DTLx 的块头（``DTL-algorithm.h:2170``）按**输入
-基因树**逐棵打印，一块 = 另一棵树，不是另一次采样；ARTra 的实测输出
-``tests/data/artra_real/output.txt:206`` 打印 ``Total number of optimal solutions: 24``
-却只输出 1 个最优解。故本模块按下列优先级确立分母：
+**"声明的全部最优解数"不是观测样本数**。RANGER-DTLx 的块头
+（``DTL-algorithm.h:2170``）按**输入基因树**逐棵打印，一块 = 另一棵树；
+ARTra 的实测输出 ``tests/data/artra_real/output.txt:206`` 声明
+``Total number of optimal solutions: 24``，却只打印 1 个最优解。其余 23 个最优解
+的事件完全未知，不能假定它们不含某条转移，因此 ``count / 24`` **不是**该事件的
+观测频率或支持度。本模块按下列优先级确定权重口径：
 
-1. 工具**自己声明**的样本数：``Total number of optimal solutions: N``
-   （``DTL-algorithm.h:1785`` 与 ``:2224``、ARTra 同名行）等；
-   权重 = ``count / N``，口径 ``support_over_declared_samples``；
-2. 无声明值，但各块叶子集合**完全一致**（确为同一家族的重复调和）：
+1. **全部最优解都被打印并逐方案计数**（``blocks == 声明值``、声明值唯一、
+   各块叶子集合一致，确属同一家族）：权重 = ``含该事件的打印方案数 / 方案总数``，
+   口径 ``support_over_printed_solutions``，``support_established = True``；
+2. 无声明值，但各块叶子集合**完全一致**（同一家族的独立重复运行）：
    权重 = ``count / 块数``，口径 ``support_over_replicate_blocks``，并记警告；
-3. 其余情形（无声明值且块数不可信 / 只有 0 块）：**权重退化为整数计数**
-   （口径 ``integer_count``），并在返回的诊断 + stderr 警告里明说——
-   此时 ``--min-support`` 之类别再假装自己是 [0,1] 支持度阈值。
+3. 只打印了一个代表解却声明存在多个最优解：权重 = **该打印解内的事件计数**，
+   口径 ``event_count_in_printed_solution``，``support_established = False``。
+   此时 ``min_support`` 不删除任何计数 > 0 的事件（绝不静默丢失真实转移），
+   并在诊断 + stderr 里明说"支持度不可确立"；
+4. 其余情形（无声明值且块数不可信 / 只有 0 块）：**整数计数**
+   （口径 ``integer_count``）。
+
+诊断里同时给出四个可分解字段：``n_declared_optimal_solutions``（上游声明的
+最优解总数）、``n_printed_reconciliation_blocks``（实际打印的调和方案数）、
+``n_independent_samples``（真正可当作独立样本的个数）与
+``n_event_occurrences``（事件出现次数合计）。任何支持度都能还原成
+"观测到该事件的独立样本数 / 独立样本总数"。
 
 所有静默 ``continue`` 均被计数：标签不匹配、自环
 （donor == receptor）、块/转移总数，经 ``process_report_file`` 返回的 ``stats``
@@ -66,9 +77,10 @@ from typing import Dict, List, Optional, Set, Tuple
 from maxtic_next.constraints.adapters._diagnostics import (
     CACHE_KEY_VERSION,
     CONVENTION_DONOR_ITSELF,
-    WEIGHT_BLOCK_SUPPORT,
-    WEIGHT_DECLARED_SUPPORT,
     WEIGHT_INTEGER_COUNT,
+    WEIGHT_REPRESENTATIVE_COUNT,
+    WEIGHT_REPLICATE_BLOCK_SUPPORT,
+    WEIGHT_SUPPORT_OVER_SOLUTIONS,
     new_diagnostics,
 )
 from maxtic_next.constraints.adapters._species import species_labels_digest
@@ -186,6 +198,7 @@ def parse_reconciliation_report_detailed(
     max_family_size = 0
     stats = new_diagnostics("recon_report", CONVENTION_DONOR_ITSELF)
     stats["weight_semantics"] = WEIGHT_INTEGER_COUNT
+    stats["support_established"] = False
 
     def _flush() -> None:
         """把当前块的转移计数并入总计，并结算块数与家族规模。"""
@@ -242,51 +255,111 @@ def parse_reconciliation_report_detailed(
     stats["blocks_seen"] = blocks
     stats["family_size_probe_ok"] = max_family_size > 0
 
-    # ---- 支持度分母----
+    # ---- 权重口径与（仅在可证实时才存在的）支持度分母 ----
+    #
+    # 关键区分：
+    #   * ``n_declared_optimal_solutions`` = 上游声明的**解空间大小**；
+    #   * ``n_printed_reconciliation_blocks`` = 实际打印出来的调和方案数；
+    #   * ``n_independent_samples`` = 真正可当作独立观测的样本数；
+    #   * ``n_event_occurrences`` = 事件出现次数合计。
+    # 只有"打印方案数 == 声明解数（且声明值唯一、同属一个家族）"时，count/N 才是
+    # "含该事件的观测样本数 / 观测样本总数"。
     declared = declared_sample_counts(lines)
     stats["declared_sample_counts"] = list(declared)
-    if declared:
-        denominator = max(declared)
-        stats["weight_semantics"] = WEIGHT_DECLARED_SUPPORT
-        if len(declared) > 1:
+    distinct_declared = sorted(set(int(x) for x in declared if int(x) > 0))
+    n_declared = distinct_declared[-1] if distinct_declared else 0
+    stats["n_declared_optimal_solutions"] = n_declared
+    stats["n_printed_reconciliation_blocks"] = blocks
+    stats["n_event_occurrences"] = int(sum(transfers.values()))
+    stats["n_independent_samples"] = 0
+    denominator = None
+
+    if (
+        n_declared
+        and len(distinct_declared) == 1
+        and blocks == n_declared
+        and (blocks == 1 or _leaf_sets_consistent(block_leaf_sets))
+    ):
+        # 全部最优解都已打印：这才是可分解的支持度
+        denominator = n_declared
+        stats["weight_semantics"] = WEIGHT_SUPPORT_OVER_SOLUTIONS
+        stats["support_established"] = True
+        stats["n_independent_samples"] = blocks
+        if n_declared == 1:
+            stats["support_basis"] = (
+                "报告声明并打印了唯一的 1 个最优解：count/1 即事件计数，也是该解集上的完整计数。"
+            )
+        else:
+            stats["support_basis"] = (
+                f"报告声明并逐方案打印了全部 {n_declared} 个最优解："
+                "权重 = 含该事件的打印方案数 / 打印方案总数。"
+            )
+    elif n_declared:
+        # 只打印了代表解（或不同家族混在同一文件）：不得用 count/N 冒充支持度
+        stats["weight_semantics"] = WEIGHT_REPRESENTATIVE_COUNT
+        stats["support_established"] = False
+        stats["support_basis"] = (
+            f"上游声明 {n_declared} 个最优解，实际只打印 {blocks} 个调和方案；"
+            "权重是打印解内的事件计数，未打印的最优解未被观测，"
+            "支持度不可确立。"
+        )
+        if len(distinct_declared) > 1:
             stats["warnings"].append(
-                "调和报告声明了多个样本数 "
-                f"{declared}（RANGER-DTLx/ARTra 会为每棵基因树各打印一行），"
-                f"取最大值 {denominator} 作分母；若确为多家族混合报告，"
-                "请按文件拆分后分别传入。"
+                f"同一报告里出现多个不同的声明解数 {distinct_declared}"
+                "（RANGER-DTLx/ARTra 会为每棵基因树各打印一行）。"
+                "不同家族不能共用一个分母；本批按**事件计数**输出，"
+                "请按家族拆分文件后分别转换。"
+            )
+        else:
+            stats["warnings"].append(
+                f"报告声明 {n_declared} 个最优解，却只打印了 {blocks} 个调和方案。"
+                "其余最优解的事件未被观测，因此不把 count/"
+                f"{n_declared} 当作支持度：权重按**事件计数**输出。"
+                "需要支持度请让上游打印全部最优解，或提供多次独立运行的报告。"
             )
     elif blocks > 1 and _leaf_sets_consistent(block_leaf_sets):
+        # 无声明值，但各块叶子集合一致：视为同一家族的独立重复运行
         denominator = blocks
-        stats["weight_semantics"] = WEIGHT_BLOCK_SUPPORT
+        stats["weight_semantics"] = WEIGHT_REPLICATE_BLOCK_SUPPORT
+        stats["support_established"] = True
+        stats["n_independent_samples"] = blocks
+        stats["support_basis"] = (
+            f"报告未声明解数，按 {blocks} 个**叶子集合一致**的调和块作独立重复样本；"
+            "块数只是重复调和的粗略代理，不是上游声明的采样数。"
+        )
         stats["warnings"].append(
             f"报告未声明样本数，按 {blocks} 个**叶子集合一致**的调和块作分母；"
             "块数只是重复调和的粗略代理，不是上游采样数。"
         )
     elif blocks >= 1:
         # 单块、或各块叶子集合互不相同（= 多棵不同基因树，绝非同一家族采样）
-        denominator = None
         stats["weight_semantics"] = WEIGHT_INTEGER_COUNT
+        stats["support_established"] = False
         if blocks > 1:
+            stats["support_basis"] = (
+                f"报告含 {blocks} 个叶子集合不同的调和块（按输入基因树逐棵打印），"
+                "块数不可作为采样分母。"
+            )
             stats["warnings"].append(
                 f"报告含 {blocks} 个叶子集合**不同**的调和块（RANGER-DTLx/ARTra "
                 "的块头是按输入基因树逐棵打印的，一块=另一棵树），故块数不可作"
-                "采样分母；权重已退化为**整数计数**而非 [0,1] 支持度。请按文件"
-                "拆分家族后分别传入。"
+                "采样分母；权重为**整数计数**而非 [0,1] 支持度。请按家族拆分文件"
+                "后分别传入。"
             )
         else:
+            stats["support_basis"] = "报告未声明样本数且只有一个调和块：权重为整数计数。"
             stats["warnings"].append(
                 "报告未声明样本数（无 ``Total number of optimal solutions: N`` "
                 "行）且只有 1 个调和块：权重按**整数计数**输出，"
                 "min_support 阈值不具 [0,1] 支持度语义。"
             )
     else:
-        denominator = None
         stats["weight_semantics"] = WEIGHT_INTEGER_COUNT
+        stats["support_established"] = False
+        stats["support_basis"] = "空报告：无事件、无样本。"
+
     stats["sample_denominator"] = denominator
-    stats["min_support_is_fractional"] = stats["weight_semantics"] in (
-        WEIGHT_DECLARED_SUPPORT,
-        WEIGHT_BLOCK_SUPPORT,
-    ) and bool(denominator)
+    stats["min_support_is_fractional"] = bool(stats["support_established"] and denominator)
 
     # 多块但叶子集合不一致的额外提示（与旧行为兼容：块间被按同一家族求和）
     if blocks > 1 and transfers and not _leaf_sets_consistent(block_leaf_sets):
@@ -453,8 +526,13 @@ def _normalise_payload(payload) -> Tuple[Dict[str, int], int, int, str, Dict]:
     stats["blocks_seen"] = blocks
     stats["transfers_resolved"] = sum(transfers.values())
     stats["transfers_seen"] = stats["transfers_resolved"]
-    stats["weight_semantics"] = WEIGHT_BLOCK_SUPPORT
+    stats["weight_semantics"] = WEIGHT_REPLICATE_BLOCK_SUPPORT
     stats["sample_denominator"] = blocks
+    stats["support_established"] = bool(blocks)
+    stats["n_printed_reconciliation_blocks"] = blocks
+    stats["n_independent_samples"] = blocks
+    stats["n_event_occurrences"] = int(sum(transfers.values()))
+    stats["support_basis"] = "旧缓存载荷：分母按块数推定，本次未重新解析。"
     stats["cache_legacy_payload"] = True
     stats["warnings"].append(
         "读到的是**缺诊断信息的缓存载荷**：其分母按块数推定，"

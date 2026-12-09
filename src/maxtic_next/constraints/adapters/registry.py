@@ -63,13 +63,53 @@ ENDPOINT_CONVENTIONS: Dict[str, str] = {
 class MixedFormatError(ValueError):
     """输入被嗅探出**多种**上游格式。
 
-    除消息外还携带 ``groups``（工具名 -> 该工具的路径列表）：调用方若打算"分组各自
-    解析后合并并警告"，可直接用它，**不必**把同一批文件再嗅探一遍。
+    除消息外还携带 ``groups``（工具名 -> 该工具的路径列表）与
+    ``unrecognized``（无法识别的路径）：调用方若打算"分组各自解析后合并并警告"，
+    可直接用它，**不必**把同一批文件再嗅探一遍。``unrecognized`` 永不被静默丢弃。
     """
 
-    def __init__(self, message: str, groups: Dict[str, List[str]]) -> None:
+    def __init__(
+        self,
+        message: str,
+        groups: Dict[str, List[str]],
+        unrecognized: Optional[List[str]] = None,
+    ) -> None:
         super().__init__(message)
         self.groups: Dict[str, List[str]] = {k: list(v) for k, v in (groups or {}).items()}
+        self.unrecognized: List[str] = list(unrecognized or [])
+
+
+class UnrecognizedInputError(ValueError):
+    """自动检测时有输入无法识别（默认必须报错，不能只转换识别成功的那部分）。
+
+    旧实现只收集识别成功的路径，未识别文件既不
+    进入异常也不进入分组，于是"一个可识别 + 一个损坏/新格式"会悄悄只排第一个。
+    本异常携带全部未识别路径，供 CLI/API 原样列出。
+    """
+
+    def __init__(
+        self, message: str, unrecognized: List[str], recognized: Dict[str, List[str]]
+    ) -> None:
+        super().__init__(message)
+        self.unrecognized = list(unrecognized)
+        self.recognized = {k: list(v) for k, v in (recognized or {}).items()}
+
+
+class IncompatibleMergeError(ValueError):
+    """待合并的上游约束集在供体端点层级或权重语义上不可通约。
+
+    警告不足以使相加变得科学上有效：ALE 的 donor 是"供体的父"，其余工具是
+    "供体本身"，同一边键指向不同物种节点；[0,1] 支持度、整数计数与后验频率
+    也不可相加。默认拒绝；只有调用方显式 ``allow_incompatible_merge=True`` 时才
+    继续，并把原因完整写进诊断。
+    """
+
+    def __init__(self, message: str, conflicts: Dict[str, List[str]], details) -> None:
+        super().__init__(message)
+        self.conflicts = {k: list(v) for k, v in (conflicts or {}).items()}
+        self.details = (
+            list(details or []) if isinstance(details, (list, tuple)) else dict(details or {})
+        )
 
 
 def endpoint_convention(tool: str) -> Optional[str]:
@@ -148,6 +188,8 @@ _COMMON_PARAM_NAMES = (
     "parallel",
     "min_endpoint_hit_rate",
     "quiet",
+    # 互反减法按工具分别设定（默认见 _diagnostics.RECIPROCAL_SUBTRACTION_DEFAULTS）
+    "reciprocal_subtraction",
 )
 
 
@@ -341,32 +383,61 @@ def _sniff_chunks(path: str):
             break
 
 
-def detect_formats(paths: List[str]) -> Optional[str]:
-    """对多个路径检测统一工具名；若各路径检测结果冲突则抛 ``ValueError``。
+def partition_by_format(paths: List[str]) -> tuple:
+    """把输入按检测到的工具分组，并单列**未识别**路径（不丢任何输入）。
+
+    Returns:
+        ``(groups, unrecognized)``：``groups`` 为 工具名 -> 路径列表，
+        ``unrecognized`` 为无法识别的路径列表。
+    """
+    groups: Dict[str, List[str]] = {}
+    unrecognized: List[str] = []
+    for p in paths:
+        tool = detect_format(p)
+        if tool is None:
+            unrecognized.append(p)
+        else:
+            groups.setdefault(tool, []).append(p)
+    return groups, unrecognized
+
+
+def detect_formats(paths: List[str], allow_unrecognized: bool = False) -> Optional[str]:
+    """对多个路径检测统一工具名；未识别输入默认**报错**而不是被忽略。
 
     Args:
         paths: 输入路径列表。
+        allow_unrecognized: 显式允许跳过未识别输入（``--from-auto`` 的高级选项）。
+            默认 ``False``：只要有一个路径无法识别且至少有一个可识别，就抛
+            ``UnrecognizedInputError`` 并列出全部未识别路径。
 
     Returns:
-        统一工具名，或 ``None``（全部未识别）。
+        统一工具名；全部未识别时返回 ``None``（调用方据此给出"完全无法识别"的
+        错误）。当 ``allow_unrecognized=True`` 且部分识别成功时返回识别出的工具名。
 
     Raises:
-        MixedFormatError: 检测到多种不同工具（``--from-auto`` 会据此分组解析后
-            **警告并合并**；显式 ``--from <tool>`` 的单工具路径不会走到这里）。
-            它是 ``ValueError`` 的子类，故既有 ``except ValueError`` 语义不变。
+        MixedFormatError: 检测到多种不同工具（携带分组与未识别路径）。
+        UnrecognizedInputError: 存在未识别路径且未显式允许跳过。
     """
-    detected: Dict[str, List[str]] = {}
-    for p in paths:
-        tool = detect_format(p)
-        if tool is not None:
-            detected.setdefault(tool, []).append(p)
+    detected, unrecognized = partition_by_format(paths)
+    if unrecognized and not allow_unrecognized:
+        raise UnrecognizedInputError(
+            "以下输入无法识别为任何受支持的上游格式："
+            f"{unrecognized}；已识别：{[p for v in detected.values() for p in v]}。"
+            "自动模式不会在丢弃输入的条件下继续；请删除/修复这些文件，"
+            "或用 --from <tool> 显式指定工具，或显式允许跳过"
+            "（API: allow_unrecognized_inputs=True；CLI: "
+            "--allow-unrecognized-inputs）。",
+            unrecognized,
+            detected,
+        )
     if not detected:
         return None
     if len(detected) > 1:
         raise MixedFormatError(
             f"输入混合了多种上游格式：{ {k: len(v) for k, v in detected.items()} }；"
-            f"请用 --from <tool> 显式指定单一工具。",
+            f"未识别：{unrecognized}。请用 --from <tool> 显式指定单一工具。",
             detected,
+            unrecognized,
         )
     return next(iter(detected))
 
@@ -418,12 +489,14 @@ def convert(tool: str, species_tree: Tree, inputs: List[str], **kwargs) -> Const
 
 
 def merge_constraint_sets(
-    constraint_sets: List[ConstraintSet], quiet: bool = False
+    constraint_sets: List[ConstraintSet],
+    quiet: bool = False,
+    allow_incompatible: bool = False,
 ) -> ConstraintSet:
     """把多个来源的 ``ConstraintSet`` 合并为一个（供 ``--from-auto`` 混合输入使用）。
 
-    合并前做两项**口径一致性**检查，任一不一致都会在 stderr 警告并写入返回集合的
-    ``diagnostics["convention_conflict"]`` / ``["semantics_conflict"]``：
+    合并前做两项**口径一致性**检查，任一不一致时**默认拒绝合并**（抛
+    ``IncompatibleMergeError``），而不是"警告后继续相加"：
 
     * ``donor_endpoint_convention`` 不同：ALE 的 donor 是"供体的父"，
       其余工具是"供体本身"——同一边键在两种约定下指向**不同**的物种节点，
@@ -434,9 +507,15 @@ def merge_constraint_sets(
     Args:
         constraint_sets: 待合并的约束集列表。
         quiet: 只记诊断、不打印 stderr。
+        allow_incompatible: 显式允许在口径冲突时继续合并（会在诊断中记录
+            ``incompatible_merge_allowed=True`` 与完整冲突来源，供读者判断）。
+            默认 ``False``。
 
     Returns:
         合并后的 ``ConstraintSet``（``diagnostics["merged_from"]`` 记录各来源）。
+
+    Raises:
+        IncompatibleMergeError: 供体端点层级或权重语义不一致且未显式允许。
     """
     merged = ConstraintSet()
     conventions: Dict[str, int] = {}
@@ -461,8 +540,10 @@ def merge_constraint_sets(
         merge_into = merged.diagnostics.setdefault("aggregated", {})
         _accumulate(merge_into, diag)
 
+    conflicts: Dict[str, List[str]] = {}
+    messages = []
     if len(conventions) > 1:
-        msg = (
+        messages.append(
             "待合并的约束集来自**不同的供体端点层级约定**："
             f"{sorted(conventions)}（ALE 取 parent(donor)，"
             "RANGER-DTLx / ARTra / ecceTERA / AleRax 取 donor 本身）。"
@@ -470,17 +551,33 @@ def merge_constraint_sets(
             "请分别运行后按工具比较，或只喂同一种约定的上游输出。"
         )
         merged.diagnostics["convention_conflict"] = sorted(conventions)
-        if not quiet:
-            warn(msg, "auto")
+        conflicts["donor_endpoint_convention"] = sorted(conventions)
     if len(semantics) > 1:
-        msg = (
+        messages.append(
             "待合并的约束集权重口径不一致："
             f"{sorted(semantics)}——[0,1] 支持度、整数计数与后验频率不可通约，"
             "相加后的权重没有概率含义。"
         )
         merged.diagnostics["semantics_conflict"] = sorted(semantics)
+        conflicts["weight_semantics"] = sorted(semantics)
+    if messages:
+        if not allow_incompatible:
+            raise IncompatibleMergeError(
+                "拒绝合并不可通约的上游约束集："
+                + " ".join(messages)
+                + " 如确需合并，请显式允许（API: allow_incompatible_merge=True；"
+                "CLI: --allow-incompatible-merge），并在结果中如实记录这一限制。",
+                conflicts,
+                merged.diagnostics.get("merged_from", []),
+            )
+        merged.diagnostics["incompatible_merge_allowed"] = True
+        messages.append(
+            "已按调用方显式要求继续合并；上述冲突仍使合并后的权重不可跨工具比较，"
+            "结果只能作为探索性输出。"
+        )
         if not quiet:
-            warn(msg, "auto")
+            for msg in messages:
+                warn(msg, "auto")
     merged.diagnostics.setdefault(
         "donor_endpoint_convention", next(iter(conventions)) if len(conventions) == 1 else "mixed"
     )
@@ -510,48 +607,124 @@ def _accumulate(dst: Dict, src: Dict) -> Dict:
 def convert_auto(species_tree: Tree, inputs: List[str], **kwargs) -> ConstraintSet:
     """自动检测上游格式后分发（``--from-auto`` / ``--from auto``）。
 
-    默认要求全部输入同格式（与历史行为一致：混合格式抛 ``ValueError``）。
-    传 ``allow_mixed=True`` 时改为**按检测到的工具分组**、逐组用各自适配器解析、
-    再经 ``merge_constraint_sets`` 合并——此时若两组的供体端点层级或权重口径不同
-    （例如 ALE + RANGER），会打印警告并记入诊断。
+    默认要求全部输入同格式且全部可识别：任一输入无法识别即失败并列出路径
+    （输入守恒要求）。传 ``allow_mixed=True`` 时
+    改为**按检测到的工具分组**、逐组用各自适配器解析、再经
+    ``merge_constraint_sets`` 合并；两组供体端点层级或权重口径不同时默认拒绝合并。
 
     Args:
         species_tree: 物种树。
         inputs: 输入文件/目录路径列表。
-        **kwargs: 同 ``convert``；额外支持 ``allow_mixed``。
+        **kwargs: 同 ``convert``；额外支持：
+
+            * ``allow_mixed``：按工具分组解析后合并（默认 ``False``）；
+            * ``allow_unrecognized_inputs``：显式允许跳过无法识别的输入
+              （默认 ``False``）。跳过时会在诊断的 ``discarded_inputs`` 中
+              逐条记录路径，并在 stderr 输出醒目警告；
+            * ``allow_incompatible_merge``：显式允许在端点层级/权重语义冲突时
+              继续合并（默认 ``False``）。
 
     Returns:
         统一 ``ConstraintSet``。
 
     Raises:
-        ValueError: 无法识别任一输入；或（``allow_mixed`` 未开时）输入混合多种格式。
+        ValueError: 无法识别任一输入；输入混合多种格式且未开 ``allow_mixed``；
+            或口径冲突且未显式允许合并。
     """
     allow_mixed = bool(kwargs.pop("allow_mixed", False))
+    allow_unrecognized = bool(kwargs.pop("allow_unrecognized_inputs", False))
+    allow_incompatible = bool(kwargs.pop("allow_incompatible_merge", False))
+    quiet = bool(kwargs.get("quiet", False))
+
     if allow_mixed:
-        groups = _group_by_format(inputs)
+        groups, unrecognized = partition_by_format(inputs)
+        if unrecognized and not allow_unrecognized:
+            raise UnrecognizedInputError(
+                "以下输入无法识别为任何受支持的上游格式："
+                f"{unrecognized}；已识别：{[p for v in groups.values() for p in v]}。"
+                "自动模式不会在丢弃输入的条件下继续；请删除/修复这些文件，"
+                "或显式允许跳过（API: allow_unrecognized_inputs=True；CLI: "
+                "--allow-unrecognized-inputs）。",
+                unrecognized,
+                groups,
+            )
         if not groups:
             raise ValueError(
                 "无法自动识别上游工具格式；请用 --from <tool> 显式指定"
                 f"（可用：{REGISTRY.names()}）。"
             )
+        if len(groups) == 1:
+            # 只有一种格式：走单工具路径，不经过合并（结果与 --from <tool> 一致）
+            only_tool, only_paths = next(iter(groups.items()))
+            cset = convert(only_tool, species_tree, only_paths, **kwargs)
+            cset.diagnostics["resolved_tool"] = only_tool
+            if unrecognized:
+                cset.diagnostics["discarded_inputs"] = list(unrecognized)
+                cset.diagnostics.setdefault("warnings", []).append(
+                    f"按显式要求跳过了 {len(unrecognized)} 个无法识别的输入：{unrecognized}"
+                )
+                if not quiet:
+                    warn(
+                        f"按显式要求跳过了 {len(unrecognized)} 个无法识别的输入："
+                        f"{unrecognized}；这些文件没有参与排序，结果不包含它们。",
+                        "auto",
+                    )
+            return cset
         sets = [
             convert(tool, species_tree, paths, **kwargs) for tool, paths in sorted(groups.items())
         ]
         # 冲突（口径混用）不受 quiet 影响：quiet 只抑制逐适配器的例行摘要。
-        return merge_constraint_sets(sets)
-    tool = detect_formats(inputs)
+        merged = merge_constraint_sets(sets, allow_incompatible=allow_incompatible)
+        merged.diagnostics["resolved_tool"] = "auto+" + "+".join(sorted(groups))
+        if unrecognized:
+            merged.diagnostics["discarded_inputs"] = list(unrecognized)
+            merged.diagnostics.setdefault("warnings", []).append(
+                f"按显式要求跳过了 {len(unrecognized)} 个无法识别的输入：{unrecognized}"
+            )
+            if not quiet:
+                warn(
+                    f"按显式要求跳过了 {len(unrecognized)} 个无法识别的输入：{unrecognized}；"
+                    "这些文件没有参与排序，结果不包含它们。",
+                    "auto",
+                )
+        return merged
+
+    tool = detect_formats(inputs, allow_unrecognized=allow_unrecognized)
     if tool is None:
         raise ValueError(
             f"无法自动识别上游工具格式；请用 --from <tool> 显式指定（可用：{REGISTRY.names()}）。"
         )
+    if allow_unrecognized:
+        # 同格式 + 允许跳过：仍要守住"输入守恒"，未识别文件不得进入适配器
+        recognized = [p for p in inputs if detect_format(p) == tool]
+        unrecognized = [p for p in inputs if p not in recognized]
+        if unrecognized:
+            cset = convert(tool, species_tree, recognized, **kwargs)
+            cset.diagnostics["discarded_inputs"] = list(unrecognized)
+            cset.diagnostics.setdefault("warnings", []).append(
+                f"按显式要求跳过了 {len(unrecognized)} 个无法识别的输入：{unrecognized}"
+            )
+            if not quiet:
+                warn(
+                    f"按显式要求跳过了 {len(unrecognized)} 个无法识别的输入：{unrecognized}；"
+                    "这些文件没有参与排序，结果不包含它们。",
+                    "auto",
+                )
+            return cset
     return convert(tool, species_tree, inputs, **kwargs)
 
 
 def _group_by_format(paths: List[str]) -> Dict[str, List[str]]:
-    """按 ``detect_format`` 把输入分组（未识别者忽略）；不重复嗅探同一目录。"""
-    groups: Dict[str, List[str]] = {}
-    for p in paths:
-        tool = detect_format(p)
-        if tool:
-            groups.setdefault(tool, []).append(p)
+    """已弃用的旧接口：只返回可识别分组，**会丢弃**未识别路径。
+
+    新代码请用 :func:`partition_by_format`（同时返回未识别路径）。保留本函数
+    只为兼容既有调用方，内部不再被 ``convert_auto`` 使用。
+    """
+    groups, unrecognized = partition_by_format(paths)
+    if unrecognized:
+        warn(
+            f"_group_by_format 会忽略 {len(unrecognized)} 个未识别输入：{unrecognized}；"
+            "请改用 partition_by_format。",
+            "auto",
+        )
     return groups

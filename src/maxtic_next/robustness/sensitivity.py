@@ -69,6 +69,12 @@ class NearOptimalCollector:
         self.total_accesses: int = 0
         self._ever_seen: Set[Tuple[str, ...]] = set()
         self._ever_seen_truncated: bool = False
+        # 被容量裁剪淘汰的序 -> 淘汰时的 (value, 累计访问次数)。保留它，使同一序
+        # 之后再次出现时访问计数从历史值续接，而不是从 1 重新开始。
+        self._archived: Dict[Tuple[str, ...], Tuple[float, int]] = {}
+        # 因淘汰而离开保留集的访问次数（总和）。摘要中显式报告，避免"保留集内频率"
+        # 被误读为"整条搜索的访问频率"。
+        self.n_accesses_discarded_by_eviction: int = 0
 
     # ------------------------------------------------------------------
     # 收集接口
@@ -89,6 +95,10 @@ class NearOptimalCollector:
         if key in self._visited:
             _, cnt = self._visited[key]
             self._visited[key] = (value, cnt + 1)
+        elif key in self._archived:
+            # 曾被淘汰、现在再次出现：从淘汰时的累计访问次数续接
+            _, old_cnt = self._archived.pop(key)
+            self._visited[key] = (value, old_cnt + 1)
         else:
             self._visited[key] = (value, 1)
         # 容量裁剪：保留目标值最小的 top_k 个（值越大越差，优先淘汰）。
@@ -107,6 +117,9 @@ class NearOptimalCollector:
                     # 等值最差：FIFO —— 淘汰更早插入（pos 更小）的序
                     worst_key, worst_pos = key, pos
             if worst_key is not None:
+                _val, _cnt = self._visited[worst_key]
+                self._archived[worst_key] = (_val, _cnt)
+                self.n_accesses_discarded_by_eviction += _cnt
                 del self._visited[worst_key]
         if self.best_value is None or value < self.best_value:
             self.best_value = value
@@ -114,6 +127,64 @@ class NearOptimalCollector:
     def __len__(self) -> int:
         """返回当前保留的（去重）近优序数量。"""
         return len(self._visited)
+
+    # ------------------------------------------------------------------
+    # 检查点状态（续跑时完整恢复，不只是保留集）
+    # ------------------------------------------------------------------
+    def dump_state(self) -> Dict:
+        """把收集器的**完整**状态导出为可序列化字典（供检查点保存）。
+
+        与旧实现只存 ``_visited`` + ``best_value`` 不同，这里同时保存累计访问次数、
+        已见序集合、截断标记、被淘汰序的累计计数与淘汰访问量，使"中断后续跑"的
+        访问统计与不中断时一致。
+        """
+        return {
+            "visited": [
+                [list(order), float(val), int(cnt)] for order, (val, cnt) in self._visited.items()
+            ],
+            "archived": [
+                [list(order), float(val), int(cnt)] for order, (val, cnt) in self._archived.items()
+            ],
+            "best_value": self.best_value,
+            "total_accesses": self.total_accesses,
+            "n_accesses_discarded_by_eviction": self.n_accesses_discarded_by_eviction,
+            "ever_seen": [list(o) for o in self._ever_seen],
+            "ever_seen_truncated": self._ever_seen_truncated,
+        }
+
+    def restore_state(self, state: Dict) -> None:
+        """从 :meth:`dump_state` 的字典恢复完整状态（缺字段时按旧格式兼容）。"""
+        if not isinstance(state, dict):
+            return
+        visited = state.get("visited")
+        if visited is not None:
+            self._visited = {tuple(o): (float(v), int(c)) for o, v, c in visited}
+        else:  # 旧检查点只存 _visited 字典
+            legacy = state.get("_visited") or {}
+            self._visited = {
+                tuple(o): tuple(v)
+                for o, v in legacy.items()  # type: ignore[misc]
+            }
+        archived = state.get("archived")
+        if archived is not None:
+            self._archived = {tuple(o): (float(v), int(c)) for o, v, c in archived}
+        best = state.get("best_value")
+        if best is not None:
+            self.best_value = float(best)
+        if "total_accesses" in state:
+            self.total_accesses = int(state.get("total_accesses") or 0)
+        else:
+            self.total_accesses = sum(c for _v, c in self._visited.values())
+        self.n_accesses_discarded_by_eviction = int(
+            state.get("n_accesses_discarded_by_eviction")
+            or sum(c for _v, c in self._archived.values())
+        )
+        ever = state.get("ever_seen")
+        if ever is not None:
+            self._ever_seen = {tuple(o) for o in ever}
+        else:
+            self._ever_seen = set(self._visited)
+        self._ever_seen_truncated = bool(state.get("ever_seen_truncated"))
 
     # ------------------------------------------------------------------
     # 摘要（仅称"基于局部搜索访问解的稳健性/敏感性摘要"）
@@ -220,6 +291,8 @@ class NearOptimalCollector:
             "n_orders_retained": n_orders_retained,
             "n_accesses_retained": n_accesses,
             "n_accesses_total": self.total_accesses,
+            "n_accesses_discarded_by_eviction": self.n_accesses_discarded_by_eviction,
+            "n_orders_archived": len(self._archived),
             "n_unique_orders_total": len(self._ever_seen),
             "n_unique_orders_total_is_lower_bound": self._ever_seen_truncated,
             "top_k": self.top_k,
@@ -233,7 +306,14 @@ class NearOptimalCollector:
             "informative_pairwise_order_frequency": informative,
             "is_resampling_robustness": False,
             "basis": (
-                "口径：统计在'目标值最小的前 {k} 个去重近优排序'上进行，按每个序被局部"
-                "搜索访问的真实次数加权；不是对输入数据重抽样的稳健度，也不是概率区间。"
-            ).format(k=top_k_eff),
+                "口径：统计在“目标值最小的前 {k} 个去重近优排序”上进行，按每个序被局部"
+                "搜索访问的真实次数加权；因此是**保留集内的条件频率**，不是整条搜索链的"
+                "无条件频率（累计访问 {total} 次，其中 {discarded} 次所属的序已被容量裁剪"
+                "淘汰，见 n_accesses_discarded_by_eviction）；不是对输入数据重抽样的稳健度，"
+                "也不是概率区间。"
+            ).format(
+                k=top_k_eff,
+                total=self.total_accesses,
+                discarded=self.n_accesses_discarded_by_eviction,
+            ),
         }

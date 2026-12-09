@@ -12,13 +12,13 @@ authors:
     orcid: https://orcid.org/0000-0001-8715-1386
 repository-code: https://github.com/ZengZichao/MaxTiC-Next
 url: https://github.com/ZengZichao/MaxTiC-Next
-version: 0.2.1
-date-released: 2026-11-11
+version: 0.3.0
+date-released: 2026-12-09
 license: CECILL-2.1
 identifiers:
-  # v0.2.1 版本 DOI；concept DOI 10.5281/zenodo.23053050 始终解析到最新归档版本。
+  # concept DOI：始终解析到最新归档版本；v0.3.0 的版本 DOI 由 Zenodo 在发布时分配。
   - type: doi
-    value: 10.5281/zenodo.24133728
+    value: 10.5281/zenodo.23053050
 keywords:
   - phylogenetics
   - horizontal-gene-transfer

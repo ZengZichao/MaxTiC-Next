@@ -8,11 +8,11 @@
 #   rule rank:
 #       conda: "envs/maxtic_next.yaml"     # 路径相对 Snakefile
 #
-# 注意：PyPI 提供 MaxTiC-Next 0.1.1、0.2.0 与 0.2.1。
+# 注意：PyPI 提供 MaxTiC-Next 0.1.1、0.2.0、0.2.1 与 0.3.0。
 # 本环境只声明解释器与第三方依赖，包需另行安装：
 #   micromamba env create -f workflows/envs/maxtic_next.yaml
-#   micromamba run -n MaxTiC-Next pip install MaxTiC-Next==0.2.1
-#   # 或使用本仓库 v0.2.1 源码：
+#   micromamba run -n MaxTiC-Next pip install MaxTiC-Next==0.3.0
+#   # 或使用本仓库 v0.3.0 源码：
 #   micromamba run -n MaxTiC-Next pip install -e <仓库根目录>
 #
 # 创建后两阶段流程中的 `maxtic-next` 命令即可用（见 pyproject

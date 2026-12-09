@@ -178,8 +178,11 @@ maxtic-next species.tree constraints.tsv --target-clade 61 --target-clade-ancest
 
 ## 8.4 Preflight (dry-run)
 
-Statically checks the inputs before ranking — **it consumes no random numbers and modifies
-no data**, so it is safe to put at the front of a pipeline:
+Checks the inputs before ranking — **it consumes no random numbers, does not modify the
+original inputs and does not run the ranking**, so it is safe to put at the front of a
+pipeline. Note that in adapter mode the preflight really parses the upstream output, so it
+may still write a user-requested `-o/--constraints-out` file and adapter caches
+(`--ale-cache-dir` etc.); archive inputs are unpacked into a temporary directory:
 
 ```bash
 maxtic-next species.tree constraints.tsv --dry-run

@@ -38,7 +38,7 @@
 `.recphyloxml` → eccetera；③ **内容嗅探**——`<recPhylo` / `<recGeneTree` / `recPhyloXML` → eccetera，
 `T@` 且 `reconciled`/`D@` → ale，`Recipient` 与 `-->` 且 `Replacing/Additive Transfer` → artra，
 仅 `Recipient` 与 `-->` → ranger。
-多文件被嗅出**多种**格式时，`--from-auto` 按工具分组各自解析、再合并并告警；显式 `--from` 才要求同一工具。
+多文件被嗅出**多种**格式时，`--from-auto` 按工具分组各自解析；两组端点层级或权重口径不同时默认**拒绝合并**，只有显式 `--allow-incompatible-merge` 才继续并记入诊断；显式 `--from` 才要求同一工具。
 
 ---
 
@@ -96,14 +96,16 @@ maxtic-next species_tree.nwk constraints.tsv --ls 180
   请显式 `--ale-source rec`。实际口径会打到 stderr。
 - 供体端点约定为 **`parent_of_donor`**（供体的父节点）——与 RANGER-DTLx / ARTra /
   ecceTERA / AleRax 的 `donor_itself`（供体本身）**相差一个物种层级**，
-  `--from-auto` 混合输入时会分组解析并告警，不再静默相加。合并前的口径检查有**两项**
-  （`registry.py:464-483`）：端点层级不一致记 `convention_conflict`，**权重口径**
+  `--from-auto` 混合输入时会分组解析；两组口径不同则**默认拒绝合并**
+  （`IncompatibleMergeError`），只有显式 `--allow-incompatible-merge` 才继续并写入诊断。
+  合并前的检查有两项：端点层级不一致记 `convention_conflict`，**权重口径**
   （`weight_semantics`：`[0,1]` 支持度 / 整数计数 / 后验频率量纲不可通约）不一致记
-  `semantics_conflict`——两者都打 stderr 告警并写入诊断。
+  `semantics_conflict`。
 - 受体不得为叶子（现存物种）；donor/receptor 须在物种树标签集内。
-- 单家族内做**互反减法**消除对称噪声；`support = 计数 / N`，N 取报告自己声明的
-  `N reconciled`。保留判据是 `support > 阈值`，故支持度**低于或等于**
-  `--ale-min-support`（默认 0.05）的约束被丢弃并计数。
+- 单家族内做**互反减法**消除对称噪声（这是 ALE 路径继承原版的约定；其余四个适配器默认
+  不做，`--no-reciprocal-subtraction` 可关闭本路径的减法）；`support = 计数 / N`，N 取报告
+  自己声明的 `N reconciled`（**真实采样次数**）。保留判据是 `support > 阈值`，故支持度
+  **低于或等于** `--ale-min-support`（默认 0.05）的约束被丢弃并计数。
 - `--ale-cache-dir` 的缓存键含**物种树拓扑指纹**：标签集相同、拓扑不同的
   两棵树不会复用同一缓存条目。
 - 详见 [../../adapters/ale.md](../../adapters/ale.md)。
@@ -122,10 +124,14 @@ m3 = LCA[g1, g4]: Transfer, Mapping --> 61, Edge, Parent = 65, Recipient --> 62
 ```
 
 `Mapping --> D` = 供体、`Recipient --> R` = 受体 → 约束 `(D, R)`。一个文件可含多个
-`Reconciliation for Gene Tree N` 块，块间按边键求和。**块数并不自动等于支持度分母**：分母是
-三级裁定（`_recon_report.py:243-279`）——报告自己声明的样本数（`Total number of optimal
-solutions: N` 一类行，多处声明时取最大值）优先；无声明时，仅当**块数 > 1** 且各块**叶子集合
-一致**才以块数作分母；否则分母缺失，权重退化为**整数计数**并在 stderr 告警。
+`Reconciliation for Gene Tree N` 块，块间按边键求和。**块数和“声明的解空间大小”都不自动
+等于支持度分母**（`_recon_report.py`）：
+① 声明的 `Total number of optimal solutions: N` 唯一、实际打印的方案数 == N、各方案叶子集合
+一致 → `count / N` 才是支持度（`support_over_printed_solutions`）；
+② 声明 N 但只打印了更少的方案 → 权重是**打印解内的事件计数**
+（`event_count_in_printed_solution`），`min_support` 不删除计数 > 0 的事件；
+③ 无声明且块数 > 1、叶子集合一致 → 块数作独立重复样本；
+④ 否则为**整数计数**并在 stderr 告警。
 
 **上游命令（示意）**：
 
@@ -242,9 +248,9 @@ maxtic-next species_tree.nwk famA_transfers.txt famB_transfers.txt --from alerax
 | 工具 | 输入 | 供体/受体来源 | 权重 | 家族过滤 | CLI |
 |------|------|---------------|------|----------|-----|
 | ALE | `*.uml_rec` | `T@D->R` / 调和事件集合 | 计数 ÷ 声明 N（退化见 6.1） | ✔ | `--from ale` |
-| RANGER-DTLx | 调和报告文本 | `Mapping-->D` / `Recipient-->R` | 计数 ÷ 三级分母（见 6.2） | ✔ | `--from ranger` |
-| ecceTERA | recPhyloXML | `branchingOut` / `transferBack` | 计数 ÷ 声明样本数，否则块数 | ✔ | `--from eccetera` |
-| ARTra | `output.txt` | 同 RANGER | 同 RANGER（三级裁定） | ✔ | `--from artra` |
+| RANGER-DTLx | 调和报告文本 | `Mapping-->D` / `Recipient-->R` | 事件计数；全部最优解打印时才除以方案数（见 6.2） | ✔ | `--from ranger` |
+| ecceTERA | recPhyloXML | `branchingOut` / `transferBack` | 事件计数；打印方案数 == 声明解数时才除以方案数 | ✔ | `--from eccetera` |
+| ARTra | `output.txt` | 同 RANGER | 同 RANGER（事件计数；全部最优解打印时才除以方案数） | ✔ | `--from artra` |
 | AleRax | `*_transfers.txt` / `*_meanTransfers.txt` | 每行 `donor receptor` | 频率 | ✘ | `--from alerax` |
 
 ## 6.7 端到端最佳实践
@@ -253,7 +259,7 @@ maxtic-next species_tree.nwk famA_transfers.txt famB_transfers.txt --from alerax
 2. **两阶段**：大批量家族先 `-o constraints.tsv` 生成统一约束（配 `--ale-cache-dir` 断点续传），
    再对约束反复调参排序（`--ls`/`--ts`/`--d`），避免每次重解析。
 3. **自动检测**：不确定格式用 `--from-auto`；**混合工具输入**会被分组、按工具各自解析后合并并
-   告警，但合并后的权重不可比——要保持权重口径干净，请按工具分别显式 `--from` 运行。
+   但跨口径的合并默认被拒绝——要保持权重口径干净，请按工具分别显式 `--from` 运行。
 4. **距离过滤**：仅在约束确有 distance 列（ALE 5 列 / 空格 4 列）时用 `--d`。
 5. **可复现**：固定 `--seed`，记录版本与参数（HTML 报告与 stdout 头部均含运行元数据）。
 

@@ -53,28 +53,29 @@ Key design principles:
   (`donor_endpoint_convention = "parent_of_donor"`), while RANGER-DTLx / ARTra / ecceTERA /
   AleRax take the **donor itself** (`"donor_itself"`) — the two conventions **differ by one
   species level** for the same event. When `--from-auto` encounters mixed input, it resolves
-  each group with its own adapter and warns that "endpoint levels and weight conventions
-  are not commensurable" (the program emits this warning in Chinese; quoted here is its
-  translation), instead of adding both directly onto the same edge.
-- **Weight conventions are not commensurable**: `weight_semantics` is one of four values —
-  `support_over_declared_samples` (denominator = the number of samples **declared by the
-  tool itself**, e.g. ALE's `N reconciled`, RANGER-DTLx/ARTra's
-  `Total number of optimal solutions: N`), `support_over_replicate_blocks` (for
-  RANGER-DTLx / ARTra it is valid only when there is more than one block and all blocks
-  share an identical leaf set, i.e. genuine repeated reconciliations of the same family;
-  ALE falls back to the number of reconciliation trees parsed from the file when it
-  declares no sample count, see `ale.en.md` §3; ecceTERA does not check the leaf sets,
-  see `eccetera.en.md` §2),
-  `integer_count` (denominator cannot be established → the weight is an **integer count**,
-  in which case the `min_support` threshold **has no [0,1] support semantics**),
-  and `posterior_frequency` (AleRax pre-aggregates upstream; this package no longer
-  normalizes).
-  ⚠️ **"Number of reconciliation blocks" is not the number of samples**: RANGER-DTLx /
-  ARTra print a block header per input **gene tree**, and ARTra even prints
-  `Total number of optimal solutions: 24` while outputting only 1 solution. The block count
-  therefore **must not** be used as the support denominator: the adapter prefers the sample
-  count declared by the tool, and honestly labels the weight as `integer_count` when it
-  cannot be detected.
+  each group with its own adapter; if the two groups differ in convention the merge is
+  **rejected by default** (`IncompatibleMergeError`), and only an explicit
+  `--allow-incompatible-merge` continues and records the conflict in diagnostics.
+- **Weight conventions are not commensurable**: `weight_semantics` is one of five values —
+  `support_over_printed_solutions` (valid only when every optimal solution was printed and
+  counted one by one), `support_over_replicate_blocks` (no declared value, all blocks share
+  an identical leaf set, i.e. genuine repeated runs of one family; ALE falls back to the
+  number of reconciliation trees parsed from the file when no sample count is declared,
+  see `ale.en.md` §3), `event_count_in_printed_solution` (one representative solution printed
+  while N optimal solutions are declared → the weight is the event count inside the printed
+  solution), `integer_count` (denominator cannot be established), and
+  `posterior_frequency` (AleRax pre-aggregates upstream). ALE's `N reconciled` is a true
+  sample count and remains `support_over_declared_samples`.
+  ⚠️ **Neither "number of reconciliation blocks" nor "declared state-space size" is a sample
+  count**: RANGER-DTLx / ARTra print a block header per input **gene tree**, and ARTra even
+  prints `Total number of optimal solutions: 24` while outputting only 1 solution. The other
+  23 were never observed, so `count/24` is not a support; the adapter emits the **event
+  count inside the printed solution** and `min_support` removes no event with count > 0.
+- **Reciprocal subtraction is a per-tool choice**: only the ALE path inherits the original
+  convention by default; RANGER-DTLx / ARTra / ecceTERA / AleRax keep the upstream
+  counts/frequencies (`--reciprocal-subtraction` enables it explicitly,
+  `--no-reciprocal-subtraction` disables it for ALE). Diagnostics record whether it ran, the
+  number of cancelled edges and the removed weight, with a per-edge audit trail.
 - **Unified metadata**: every constraint's `metadata` carries at least the four universal
   keys `family`, `support`, `distance` and `weight_semantics` — `distance` is the species
   tree topological distance used for `--min-transfer-distance` filtering, and
@@ -209,8 +210,10 @@ compatibility).
 **same** tool, otherwise it raises `MixedFormatError` (a `ValueError` subclass carrying
 `groups`) — i.e. when going through `detect_formats` or `registry.convert_auto` (default
 `allow_mixed=False`), mixed input requires an explicit `--from <tool>`. `api.rank` /
-`--from-auto`, in contrast, catches that exception and **groups the paths by detected
-tool, resolves each group with its own adapter, merges them and warns**.
+`--from-auto`, in contrast, groups the paths by detected tool and resolves each group with
+its own adapter. If the groups differ in donor endpoint level or weight convention, the merge
+is **rejected by default** (`IncompatibleMergeError`); only an explicit
+`--allow-incompatible-merge` continues and records the conflict in diagnostics.
 
 ## 6. Extension: Registering a Custom Adapter
 

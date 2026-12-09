@@ -43,6 +43,7 @@ nextflow.enable.dsl = 2
 params {
     species_tree          = "examples/minitree.tree"
     constraints           = "examples/Cyano_CUTConstraints.tsv"
+    container             = ""       // 可选：Docker/Singularity 镜像（如 maxtic-next:0.2.2）
     seed                  = 42
     from_ale              = false
     local_search          = 0
@@ -87,10 +88,12 @@ def outputSuffixes(String style) {
 // ---------------------------------------------------------------------------
 process GENERATE_CONSTRAINTS {
     tag { rec }
+    container params.container ?: null
     publishDir "${params.outdir}", mode: 'copy', overwrite: true
 
     input:
-        tuple path(species), path(rec)
+        path species
+        path rec
 
     output:
         path "${rec.baseName}_constraints.tsv", emit: constraints
@@ -113,11 +116,15 @@ process GENERATE_CONSTRAINTS {
 // ---------------------------------------------------------------------------
 process RANK {
     tag { constr }
+    container params.container ?: null
     publishDir "${params.outdir}", mode: 'copy', overwrite: true
 
     // 工具以约束文件的完整文件名（含扩展名）作为输出前缀（getName 保留扩展名）
+    // 两个输入声明为**独立 path**（不是单个 tuple 通道）：调用处以两个通道
+    // 传入时与声明一一对应，避免"声明 tuple、实参两个通道"的签名不匹配。
     input:
-        tuple path(species), path(constr)
+        path species
+        path constr
 
     output:
         path("${constr.getName()}${outputSuffixes(params.output_style).partial}")
@@ -156,8 +163,11 @@ workflow {
     if (params.from_ale) {
         Channel.fromPath(params.ale_rec_files, checkIfExists: true)
                .set { rec_ch }
+        // 每个 .uml_rec 各起一个 Stage 1 任务；每个任务产出一个约束文件，
+        // 再逐个作为 Stage 2 的输入（**不** collect 成一个列表，否则下游
+        // ${constr.getName()} 会作用在列表上）。
         GENERATE_CONSTRAINTS(species_ch, rec_ch)
-            .constraints.collect()
+            .constraints
             .set { constr_ch }
     } else {
         Channel.fromPath(params.constraints, checkIfExists: true)

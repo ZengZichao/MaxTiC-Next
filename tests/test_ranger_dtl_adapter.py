@@ -106,11 +106,23 @@ class TestReciprocalAndSupport:
                 "m2 = LCA[c,d]: Transfer, Mapping --> 62, Recipient --> 61",
             ],
         )
-        assert len(convert_from_ranger_dtl(species, [f], min_family_size=0)) == 0
+        # 默认**不**做互反减法：上游给出的双向转移都保留
+        default = convert_from_ranger_dtl(species, [f], min_family_size=0)
+        assert len(default) == 2
+        assert default.diagnostics["reciprocal_subtraction_applied"] is False
+        # 显式开启后，等价权重的互反对相消
+        cancelled = convert_from_ranger_dtl(
+            species, [f], min_family_size=0, reciprocal_subtraction=True
+        )
+        assert len(cancelled) == 0
+        assert cancelled.diagnostics["reciprocal_subtraction_applied"] is True
 
-    def test_high_min_support_filters(self):
+    def test_high_min_support_does_not_delete_counts(self):
         species = _read_tree(SPECIES)
-        assert len(convert_from_ranger_dtl(species, [DTL], min_family_size=0, min_support=2.0)) == 0
+        # 计数口径下 min_support 不是 [0,1] 支持度阈值：不得据此删除真实转移。
+        kept = convert_from_ranger_dtl(species, [DTL], min_family_size=0, min_support=2.0)
+        assert len(kept) == 2
+        assert kept.diagnostics["min_support_is_fractional"] is False
 
 
 class TestBlocksCacheParallel:

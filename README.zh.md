@@ -13,7 +13,7 @@
 它在受控条件下（固定种子、固定 Python 版本、固定解析器）**功能等价**移植原版排序算法的基础上，
 提供现代 CLI/Python API、面向 **5 个上游工具**（ALE / RANGER-DTLx / ecceTERA / ARTra / AleRax）
 的插件式适配框架、稳健性/敏感性摘要与可选的 MCMC 采样器（初步实现）、交互式 HTML 报告，
-以及完整的打包与流程集成（Docker/Singularity、Snakemake/Nextflow）。
+以及打包与流程定义（Docker/Singularity、Snakemake/Nextflow）；它们在本次评估的修订中只做了静态检查、未端到端执行。
 
 > **文档导航**：安装/用法/输入输出/Python API/上游软件配套/流程部署/进阶功能/FAQ 的
 > 完整中英双语手册见 [`docs/manual/`](docs/manual/README.md)（共 10 章 × 2 语言）。
@@ -39,14 +39,16 @@
    **“除已裁定偏离外逐字节等价”**。
 2. **可复现性**：**默认路径（`--local-search 0`）固定 `--seed` 即逐字节可复现**。
    `--ls > 0` 以**墙钟时长**为停止条件，迭代次数依机器负载而变，故同种子**不保证跨机器复现**
-   （程序自身会在 stdout 末尾打 WARNING 说明这点）；需要确定性请同时设置
-   `--local-search-max-iters`。此外贪婪启发式在**同权重并列**时依赖 `edge` 字典插入顺序，
+   （程序自身会在 stdout 末尾打 WARNING 说明这点）。需要确定性请用
+   `--local-search-stop iterations --local-search-max-iters N`（纯迭代模式，墙钟不参与停止）；
+   `local_search_deterministic` 由结果元数据里记录的**实际停止原因**决定，而不只是"设了上限"。
+   此外贪婪启发式在**同权重并列**时依赖 `edge` 字典插入顺序，
    所以“可复现”始终限定为“固定种子 + 同解析器 + 同 Python 版本”。
 3. **验证手段分两类**（别混淆）：
    - `tests/baselines/`（`stdout.txt` + 三个产物文件快照）是**本移植版本自身在 `seed=42`
      下的确定性输出快照**，作用是**防回归**——同一份代码必须产出同一份快照。
      它**不是**原版输出，也**不**证明跨实现等价；
-   - **真正的跨实现等价门禁**是 `tests/test_reference_equivalence.py`：按原版
+   - **真正的跨实现等价检查**是 `tests/test_reference_equivalence.py`：按原版
      `MaxTiC.py` 的控制流与公式**独立重写**一份 Python 3 参考实现（不复用被测代码的
      `ReachabilityMatrix` / `EdgeBuilder` / `order_from_graph` / `mix` / `opt` / `value` /
      `RandomWrapper`），在真实蓝细菌示例上与 `maxtic_next` **逐字段差分比对**。核心算法或统计口径一漂移它即失败。
@@ -68,9 +70,10 @@ pip install MaxTiC-Next            # 基本安装（核心功能，仅依赖标�
 pip install "MaxTiC-Next[report]"  # 完整安装（含交互式 HTML 报告所需的 jinja2/plotly）
 ```
 
-> **v0.2.1 修订说明。** PyPI 提供 0.1.1、0.2.0 与 0.2.1；安装被评估版本请用
-> `pip install MaxTiC-Next==0.2.1`。随稿仍提供源码归档（`Additional file 6.zip`），
-> v0.2.1 已归档到 Zenodo（版本 DOI `10.5281/zenodo.24133728`）。
+> **发布说明。** PyPI 提供 0.1.1、0.2.0、0.2.1 与 0.3.0。论文评估的版本为
+> `v0.3.0`，`maxtic-next --version` 打印 `0.3.0`，逐文件身份记录在
+> `SOURCE_MANIFEST.json`。各版本归档在 Zenodo 的 concept DOI
+> `10.5281/zenodo.23053050` 下，该 DOI 始终解析到最新版本；版本 DOI 见该记录。
 
 从源码检出安装（开发用）：
 
@@ -106,7 +109,7 @@ Studio 的任何东西，因此两个仓库放在哪里、本地目录叫什么�
 ```bash
 export PYTHONPATH=src
 python -m maxtic_next --help
-python -m maxtic_next --version   # MaxTiC-Next 0.2.1
+python -m maxtic_next --version   # MaxTiC-Next 0.3.0
 ```
 
 ## 用法
@@ -127,7 +130,11 @@ maxtic-next examples/minitree.tree examples/Cyano_CUTConstraints.tsv --seed 42
 | `constraints` | 一个或多个约束文件（空格 `donor receptor [weight] [distance]` 或逗号 `family,donor,receptor,[weight],[distance]`；同样透明支持 `.gz` / 归档，上游官方 `.tgz` 示例可整包喂） | 必填 |
 | `--seed` | 随机种子（驱动 `mix` 平局与局部搜索） | `42` |
 | `--local-search` / `--ls` | 局部搜索**墙钟时长**（秒），0 表示关闭 | `0` |
-| `--local-search-max-iters` | 局部搜索迭代上限（0 = 只受时长约束）；设正数以获得跨机器确定性 | `0` |
+| `--local-search-max-iters` | 局部搜索迭代上限（0 = 只受时长约束）；跨机器确定性需同时设 `--local-search-stop iterations` | `0` |
+| `--local-search-stop` | 局部搜索停止策略：`time_or_iterations`（默认）/ `iterations`（纯迭代）/ `time` | `time_or_iterations` |
+| `--allow-unrecognized-inputs` | `--from-auto` 时显式跳过无法识别的文件（默认报错并列出全部路径） | 关 |
+| `--allow-incompatible-merge` | 显式允许跨供体端点层级/权重口径合并（默认拒绝） | 关 |
+| `--[no-]reciprocal-subtraction` | 覆盖按工具设定的互反减法默认值（仅 ALE 默认开启） | 按工具 |
 | `--temperature` / `--t` | Metropolis 温度 | `0.001` |
 | `--random-type` / `--r` | 随机化类型，只接受 0/1/2 | `0` |
 | `--min-transfer-distance` / `--d` | 最小转移距离阈值（按系统发育距离列过滤） | `0` |
@@ -228,7 +235,7 @@ stdout 摘要包含内部节点数、约束总权重、uninformative 分项与�
 | 阈值把约束删空 | `IndexError`（`MaxTiC.py:483`） | 守卫 + 显式 `WARNING`：0.0 的 value 只表示“无数据可检验”，不是“完美一致” |
 | 2/3 列逗号误用 | `IndexError` / 错位读入 | `parsers.py` 明确拒绝并给出可操作提示 |
 | 随机源 | 全局 `random`（未播种） | 单一 `RandomWrapper(seed)` 驱动全部随机性 |
-| 跨来源自动检测 | 无此功能 | 新增；混合输入按工具分组解析并告警，不再静默相加 |
+| 跨来源自动检测 | 无此功能 | 新增；混合输入按工具分组解析，跨端点层级/权重口径的合并默认拒绝 |
 | `uninformative` 百分比分母 | `total_transfers + uninformative`（**双重计入**无信息权重）→ 同例报 `12%` | `total_weight` → 同例报 `13.9%` |
 | 偏序产物的哨兵判定 | 写死 `edge[e] < 100000`（其 `MAX_NUMBER` 为 `1e10`）→ 静默删掉权重 ≥ 1e5 的真实信息性约束 | 以 `MAX_NUMBER` 判定 |
 | `--threshold-constraints` 的总权重口径 | 在删边**之前**求和，分母含被删权重 | 在删边**之后**统计 |
@@ -293,8 +300,8 @@ stdout 摘要包含内部节点数、约束总权重、uninformative 分项与�
   顺序逐字节相同不是可验收的承诺（口径与实测见手册 08 章 8.5）；`--no-incremental`
   保留原版全量口径作为逃生门。
 - **默认路径提速**（不改任何数值顺序）：`mix` 动态规划里的前缀成员判定由列表切片改为增量维护的
-  集合。端到端确定性路径在 n=3199 / |E|=12796 上为 **25.461 s CPU**（在评审主机上；Additional file 2
-  `scaling_large.csv`；n=1000 / |E|=6000 为 2.506 s）；绝对耗时仍依赖主机。所用输入为确定性
+  集合。端到端确定性路径在 n=3199 / |E|=12796 上为 **25.461 s CPU**（在基准测试主机上；基准数据中的 `scaling_large.csv`；
+  n=1000 / |E|=6000 为 2.506 s）；绝对耗时仍依赖主机。所用输入为确定性
   合成树，不是真实生物数据集。
 - **可选开关**：`--checkpoint`（仅覆盖 `--local-search` 阶段的续跑）、
   ALE 的 `--ale-cache-dir`（解析阶段按家族缓存）。
@@ -306,12 +313,13 @@ stdout 摘要包含内部节点数、约束总权重、uninformative 分项与�
 
 - 在严格的等价保持回归控制下，评估把 `PathCache` 一类的树拓扑缓存真正接入热路径的收益。
 - 更广的上游工具真实样本覆盖；跨版本（Python 2 原版 vs 本版）容器化等价验证进入 CI
-  （当前由 `tests/test_reference_equivalence.py` 的独立参考实现差分作为门禁）。
+  （当前由 `tests/test_reference_equivalence.py` 的独立参考实现差分作为参照检查）。
 - MCMC 的收敛诊断与自适应温度（在其通过诊断之前，`--mcmc` 保持“初步实现”的口径）。
 
 ## 已知限制
 
-- **`--ls > 0` 不可跨机器复现**（除非同时设 `--local-search-max-iters`）：停止条件是墙钟时长。
+- **`--ls > 0` 默认不可跨机器复现**：停止条件是墙钟时长。需要确定性请用
+  `--local-search-stop iterations --local-search-max-iters N`；结果元数据记录实际停止原因。
 - **`--checkpoint` 仅覆盖局部搜索阶段**：检查点/续跑作用于 `--local-search` 的 Metropolis 搜索；
   ALE 解析阶段另有按基因家族的文件级缓存（断点续传），不受此限制。
 - **物种树必须二叉、标签唯一**：本版不推广 `opt`/`maximum_distance`/`random_order` 到多叉，

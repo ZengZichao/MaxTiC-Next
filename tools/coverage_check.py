@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""覆盖率地板门禁。
+"""覆盖率下限检查。
 
 为什么不用 `coverage --fail-under` 一把梭：核心算法是零依赖的，任何作业都必须
 能单独断言它的地板；把阈值写死在配置里，会被可选依赖作业的执行情况稀释成
@@ -8,8 +8,8 @@
 图形前端位于独立仓库 MaxTiC-Next-Studio，其覆盖率由该仓库自己的 CI 度量，
 本仓库只有一个作用域：
 
-    python tools/coverage_gate.py           # 全仓 ≥ 85%
-    python tools/coverage_gate.py core      # 同上
+    python tools/coverage_check.py           # 全仓 ≥ 85%
+    python tools/coverage_check.py core      # 同上
 
 前置：同目录已存在 `.coverage` 数据文件（由 `pytest --cov=maxtic_next` 产生）。
 本脚本只用标准库，读 `coverage json` 的输出。
@@ -79,9 +79,9 @@ def main(argv: list) -> int:
     for pct, name, n in [f for f in files if f[0] < CORE_FLOOR][:8]:
         print(f"       {pct:5.1f}%  {n:4d} stmt  {name}")
     if ratio < CORE_FLOOR:
-        print(f"\n覆盖率门禁未通过：core 覆盖率 {ratio:.1f}% 低于地板 {CORE_FLOOR:.0f}%")
+        print(f"\n覆盖率检查未通过：core 覆盖率 {ratio:.1f}% 低于地板 {CORE_FLOOR:.0f}%")
         return 1
-    print("覆盖率门禁通过")
+    print("覆盖率检查通过")
     return 0
 
 

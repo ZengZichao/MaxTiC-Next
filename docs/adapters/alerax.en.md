@@ -63,8 +63,9 @@ single file is determined by its suffix, i.e. ending in `_transfers.txt` /
   frequency;
 - Endpoints must be in the species tree label set, otherwise the transfer is dropped;
 - Family name = file name minus the transfer-frequency file suffix;
-- Across families, frequencies are **summed** per edge key (reciprocal subtraction is
-  applied within each family first).
+- Across families, frequencies are **summed** per edge key; **no reciprocal subtraction
+  by default** (the frequency is already an upstream posterior aggregate and subtracting
+  would change the evidence; `reciprocal_subtraction=True` enables it within a family).
 
 ## 4. Support / Weight / Distance
 

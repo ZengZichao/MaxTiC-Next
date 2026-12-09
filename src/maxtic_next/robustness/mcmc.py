@@ -163,11 +163,17 @@ class MCMCSampler:
         # 预计算偏序（祖先 -> 后代 的所有内部节点有序对）
         self._precedence: Set[Tuple[str, str]] = _precedence_from_tree(tree)
 
-        # 初始状态：使用给定合法排序，否则拓扑排序
+        # 初始状态：使用给定合法排序，否则拓扑排序。
+        # 非法初始序**不再静默替换**：那会掩盖上游排序错误，
+        # 让用户以为链是从自己的解出发的。这里直接报错并给出可操作的说明。
         if initial_order is not None:
             self.current: List[str] = list(initial_order)
             if not self.is_valid(self.current):
-                self.current = self._topological_order()
+                raise ValueError(
+                    "initial_order 不是该物种树的合法线性扩展（元素不是内部节点标签的"
+                    "排列，或违反祖先/后代偏序）。请传入 Ranker 产出的排序，"
+                    "或显式传 initial_order=None 让采样器自行构造拓扑序。"
+                )
         else:
             self.current = self._topological_order()
         self.current_energy: float = self.value_computer.value(self.current)
@@ -343,12 +349,18 @@ class MCMCSampler:
         self,
         samples: Optional[Sequence[Sequence[str]]] = None,
         energies: Optional[Sequence[float]] = None,
+        burn_in: Optional[int] = None,
+        thin: Optional[int] = None,
     ) -> Dict:
         """返回最近一次采样的混合诊断量（供 stdout / 稳健性摘要 / HTML 展示）。
 
         Args:
             samples: 待诊断的排序序列；``None`` 时用 ``sample()`` 缓存的链。
             energies: 与 ``samples`` 对齐的能量；``None`` 时内部重算。
+            burn_in: 实际使用的 burn-in 步数。``None`` 时回退到最近一次
+                ``sample()`` 记录的值——但若调用方分两次推进链（先 burn-in、再记录），
+                第二次 ``sample()`` 的 burn-in 是 0，必须由调用方显式传入真实值。
+            thin: 实际使用的抽稀间隔。``None`` 时回退到构造器默认值。
 
         Returns:
             见 :func:`mcmc_diagnostics`；额外含 ``temperature`` / ``burn_in`` /
@@ -363,7 +375,8 @@ class MCMCSampler:
             energies = [self.value_computer.value(list(s)) for s in samples]
         diag = mcmc_diagnostics(samples, energies)
         diag["temperature"] = self.temperature
-        diag["burn_in"] = self.last_burn_in
+        diag["burn_in"] = int(self.last_burn_in if burn_in is None else burn_in)
+        diag["thin"] = int(self.thin if thin is None else thin)
         diag["status_note"] = MCMC_STATUS_NOTE
         space = self.state_space()
         if space is not None:
@@ -776,14 +789,23 @@ def effective_sample_size(values: Sequence[float], max_lag: int = 500) -> float:
     var0 = sum(d * d for d in devs) / n
     if var0 <= 0.0:
         return 1.0  # 常数链：没有任何有效信息
-    tau = 1.0
+    # Geyer (1992) 的 initial positive sequence：按**成对**自相关求和
+    # Γ_k = ρ_{2k} + ρ_{2k+1}，遇到首个非正的成对和才截断。旧实现遇到首个
+    # 非正 ρ_k 就停，长链噪声下会低估相关、系统性地把 ESS 抬高。
     limit = min(max_lag, n - 1)
-    for k in range(1, limit + 1):
+
+    def _rho(k: int) -> float:
         cov = sum(devs[i] * devs[i + k] for i in range(n - k)) / n
-        rho = cov / var0
-        if rho <= 0.0:
-            break  # 初始正段估计：首个非正自相关处截断
-        tau += 2.0 * rho
+        return cov / var0
+
+    tau = 1.0
+    k = 1
+    while k <= limit:
+        pair = _rho(k) + (_rho(k + 1) if k + 1 <= limit else 0.0)
+        if pair <= 0.0:
+            break
+        tau += 2.0 * pair
+        k += 2
     return max(1.0, min(float(n), n / tau))
 
 

@@ -229,13 +229,15 @@ def test_stop_check_interrupts_local_search(tmp_path):
 def test_mcmc_stop_check_reaches_the_chain(tmp_path):
     """取消钩子必须抵达 MCMC 链：否则 10 万步会一路跑完。
 
-    链在产出第一个样本之前被取消时，本实现按"没有可交付样本"如实报错
-    （而不是静默返回空列表让上层以为采到了样本），因此错误信息本身就是
-    钩子已接通的证据。
+    链在产出第一个样本之前被取消时，按 api 契约返回**结构化部分结果**
+    （不抛异常）：``mcmc_samples == []``、``mcmc_stopped_early`` 为真、
+    ``cancelled`` 为真，且耗时远小于完整链。
     """
     started = time.time()
-    with pytest.raises(RuntimeError, match="取消"):
-        _run(tmp_path, "mcmcstop", mcmc=True, mcmc_iters=100000, stop_check=lambda: True)
+    res = _run(tmp_path, "mcmcstop", mcmc=True, mcmc_iters=100000, stop_check=lambda: True)
+    assert res.mcmc_samples == []
+    assert res.run_metadata["mcmc_stopped_early"] is True
+    assert res.run_metadata["cancelled"] is True
     assert time.time() - started < 10.0
 
 

@@ -160,7 +160,10 @@ def test_plotly_degradation_notice_is_visible(monkeypatch):
     notice = plot.degradation_notice_html()
     assert "plotly" in notice and "降级" in notice
     assert "MaxTiC-Next[report]" in notice
-    assert "notice" in plot.weight_histogram([1.0, 2.0]) or True
+    hist = plot.weight_histogram([1.0, 2.0])
+    # 降级路径必须返回可读的内联 SVG（不是空串，也不是 "None"）
+    assert hist and "<svg" in hist
+    assert "直方图" in hist or "weight" in hist.lower()
     # 报告里必须渲染出这条横幅
     ctx = html_mod.build_context(_fake_result(["a,b 1.0"], []))
     assert "报告已降级渲染" in html_mod._fallback_render(ctx)
@@ -253,7 +256,7 @@ def test_report_pair_table_falls_back_when_old_summary_shape():
 
 
 # =========================================================================
-# B3：MCMC 诊断进入报告（且不带被禁术语）
+# MCMC 诊断进入报告
 # =========================================================================
 def test_mcmc_section_absent_when_disabled(tmp_path):
     r = api.rank(

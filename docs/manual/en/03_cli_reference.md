@@ -23,7 +23,7 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [options]
 
 | Option | Notes |
 |--------|-------|
-| `--version` | Prints `MaxTiC-Next <version>` and exits 0 (currently `MaxTiC-Next 0.2.1`) |
+| `--version` | Prints `MaxTiC-Next <version>` and exits 0 (currently `MaxTiC-Next 0.3.0`) |
 | `-h`, `--help` | Full option list |
 
 ## 3.1 Core ranking options (equivalent to the original)
@@ -116,7 +116,7 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [options]
 Each conversion prints one line with a fixed set of fields:
 
 ```
-[tool] donor 端点约定=<parent_of_donor|donor_itself> 权重口径=<support_over_declared_samples|support_over_replicate_blocks|integer_count|posterior_frequency> 分母=<N|不可确立> 端点命中率=NN.N% | 文件=N 块=N 转移=N 保留=N 丢弃[标签不匹配=N, 支持度=N, 家族规模=N, 家族规模探测失败=N, 自环=N]
+[tool] donor 端点约定=<parent_of_donor|donor_itself> 权重口径=<support_over_printed_solutions|support_over_replicate_blocks|event_count_in_printed_solution|integer_count|posterior_frequency> 分母=<N|不可确立> 声明解数=N 打印解数=N 互反减法=<已执行(扣除 W)|未执行> 端点命中率=NN.N% | 文件=N 块=N 转移=N 保留=N 丢弃[标签不匹配=N, 支持度=N, 家族规模=N, 家族规模探测失败=N, 自环=N]
 ```
 
 (The line is emitted in Chinese; the fields read *"donor endpoint convention / weight
@@ -171,7 +171,7 @@ receptor, i.e. a genuine "transfer to its own lineage". The file is exactly
 ```
 $ maxtic-next species.tree selfloop.uml_rec --from ale
 [ale] 约束口径：source=trf（trf=转移事件 parent(donor)->receptor，ALE 官方 MaxTiC 集成口径），供体端点约定=parent_of_donor，产出边数=2，总权重=2.0
-[ale] donor 端点约定=parent_of_donor 权重口径=support_over_declared_samples 分母=1 端点命中率=100.0% | 文件=1 块=1 转移=2 保留=2 丢弃[标签不匹配=0, 支持度=0, 家族规模=0, 家族规模探测失败=0, 自环=1]
+[ale] donor 端点约定=parent_of_donor 权重口径=support_over_declared_samples 分母=1 声明解数=1 打印解数=1 互反减法=已执行(扣除 0) 端点命中率=100.0% | 文件=1 块=1 转移=2 保留=2 丢弃[标签不匹配=0, 支持度=0, 家族规模=0, 家族规模探测失败=0, 自环=1]
 selfloop.uml_rec
 tree with  5 internal nodes
 2.0 total weight of constraints from transfers
@@ -362,7 +362,11 @@ accumulated over K orders of length n).
 | `--incremental` / `--no-incremental` | — | **on** | Incremental scoring: each interval rotation in the local search costs O(b−a) instead of a full O(\|E\|) recompute. On by default (`values` and the three TSVs match the full path item for item, 5.5–9.7× on this machine; **the delivered order can differ while tied** — convention in 08 §8.5); `--no-incremental` falls back to the original full recompute |
 | `--checkpoint <path>` | str | none | Checkpoint file; a search interrupted midway can be resumed (only effective with `--local-search>0`) |
 | `--checkpoint-interval` | float > 0 | `60.0` | Automatic checkpoint save interval in seconds |
-| `--local-search-max-iters` | int ≥ 0 | `0` | **Iteration cap for the local search** (0 = bounded by `--ls` only). Setting a positive number makes the fixed-`--seed` local-search path **reproducible across machines** |
+| `--local-search-max-iters` | int ≥ 0 | `0` | **Iteration cap for the local search** (0 = bounded by `--ls` only). Cross-machine reproducibility requires it together with `--local-search-stop iterations`; the default `time_or_iterations` policy still stops at whichever comes first |
+| `--local-search-stop` | `time_or_iterations` / `iterations` / `time` | `time_or_iterations` | Local-search stop policy. `iterations` is the pure iteration mode: the wall clock is not consulted, only `--local-search-max-iters`; the actual reason is recorded in `run_metadata["local_search_stop_reason"]` |
+| `--allow-unrecognized-inputs` | flag | off | With `--from-auto`, explicitly allow skipping unrecognised inputs; by default any unrecognised input fails the run and lists every path |
+| `--allow-incompatible-merge` | flag | off | Explicitly allow merging across different donor endpoint levels / weight conventions; rejected by default |
+| `--reciprocal-subtraction` / `--no-reciprocal-subtraction` | flag | per tool | Whether to subtract reciprocal transfers. Only ALE enables it by default; the other four adapters keep upstream counts/frequencies |
 
 ## 3.8 The exact boundary of reproducibility
 
@@ -370,13 +374,15 @@ accumulated over K orders of length n).
 |------|--------------------------------------|-------|
 | Default (`--ls 0`) | **Yes**, byte-for-byte | All three heuristics and the outputs are driven by the seed-determined random stream; constraint line order and multi-file order do not change the output files |
 | `--ls > 0`, no iteration cap | **Not guaranteed across machines** | The stop condition is wall-clock time, so the iteration count follows machine load. The program says so itself: a WARNING is appended to stdout |
-| `--ls > 0` + `--local-search-max-iters N` | **Yes** (same Python/platform) | The iteration count and hence the random-stream consumption are deterministic; this is the option to use when you need a deterministic search |
+| `--ls` (any) + `--local-search-stop iterations --local-search-max-iters N` | **Yes** (same Python/platform) | Pure iteration mode: the wall clock is not consulted, so the iteration count and the random-stream consumption are deterministic; this is the option to use when you need a deterministic search |
+| `--local-search 0` + `--local-search-max-iters N` | **Yes** | Pure iteration run without a wall-clock budget |
 | `--r 1` / `--r 2` | Determined by `--seed` | Randomization alters the data itself, so "agrees with the default path" is meaningless, but the same seed still reproduces |
 
-> In other words, the blanket promise made in the manual and README that "a fixed `--seed` is
-> reproducible" holds only in
-> this precise form: **the default path (`--ls 0`) is reproducible;
-> `--ls > 0` needs `--local-search-max-iters` to be reproducible across machines.**
+> In other words: **the default path (`--ls 0`) is reproducible; any wall-clock-bounded local
+> search is deterministic only when it actually stopped on the iteration cap — use
+> `--local-search-stop iterations`.** The result metadata records
+> `local_search_stop_reason` (`iteration_cap` / `wall_clock` / `cancelled` / `completed`), and
+> `local_search_deterministic` follows that actual reason.
 
 ## 3.9 Command cheatsheet
 

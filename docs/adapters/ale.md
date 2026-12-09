@@ -65,12 +65,15 @@ token 是否恰为 `reconciled`**（`ale.py:261-262`），声明行其余部分�
   `donor_endpoint_convention = "parent_of_donor"`（取 `parent(donor)`），而
   RANGER-DTLx / ARTra / ecceTERA / AleRax 记 `"donor_itself"`（取 `Mapping -->` 的供体本身 /
   父 clade 的 `branchingOut speciesLocation` 等）。同一转移事件在两套口径下的端点**相差一个物种层级**，
-  因此 `--from-auto` 遇到混合输入时按各自适配器分组解析、并告警“层级与权重口径不可通约”，
-  不再把两者直接相加进同一条边。
+  因此 `--from-auto` 遇到混合输入时按各自适配器分组解析；若两组的供体端点层级或权重口径
+  不同，**默认拒绝合并**（`IncompatibleMergeError`），只有显式
+  `--allow-incompatible-merge` 才继续并留下诊断，不再把两者直接相加进同一条边。
 
 ## 3. 支持度 / 权重 / 距离
 
-- 单家族内按边键计数，做**互反减法**（reciprocal subtraction）消除对称噪声；
+- 单家族内按边键计数，做**互反减法**（reciprocal subtraction）消除对称噪声——这是 ALE 路径
+  继承自原版 `constraints_from_reconciliations.py` 的约定；其余四个适配器默认**不**做减法，
+  可用 `--no-reciprocal-subtraction` 关闭本路径的减法；
 - **分母三级退化**（`_merge_payload`）：① 文件头声明的 `<N> reconciled` 采样数
   （`weight_semantics = support_over_declared_samples`）→ ② 无声明值时退为本文件**实际解析到
   的调和树数 `trees_seen`**（`support_over_replicate_blocks`，并告警）→ ③ 两者皆拿不到时为

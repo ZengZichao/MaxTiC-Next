@@ -39,18 +39,24 @@ receptor”）。但上游工具输出格式各异——从 NHX 风格的 `.uml_
 - **供体端点层级不可混用**：ALE 取 `parent(donor)`
   （`donor_endpoint_convention = "parent_of_donor"`），RANGER-DTLx / ARTra / ecceTERA / AleRax
   取**供体本身**（`"donor_itself"`）——同一事件两套口径**相差一个物种层级**。`--from-auto`
-  遇混合输入按各自适配器分组解析，并告警“层级与权重口径不可通约”，不再直接相加进同一条边。
-- **权重口径不可通约**：`weight_semantics` 四取之一——
-  `support_over_declared_samples`（分母 = 工具**自己声明**的样本数，如 ALE 的 `N reconciled`、
-  RANGER-DTLx/ARTra 的 `Total number of optimal solutions: N`）、`support_over_replicate_blocks`
-  （RANGER-DTLx / ARTra 仅当块数 > 1 且各块叶子集合一致、确为同一家族重复调和时才成立；
-  ALE 无声明头行时取本文件解析到的调和树数，见 `ale.md` §3；ecceTERA 不校验叶子集合，见
-  `eccetera.md` §2）、`integer_count`（分母不可确立 →
-  权重是**整数计数**，此时 `min_support` 阈值**不具 [0,1] 支持度语义**）、
-  `posterior_frequency`（AleRax 上游已预聚合，本包不再归一化）。
-  ⚠️ **“调和块数”不是采样数**：RANGER-DTLx / ARTra 的块头按输入**基因树**逐棵打印，ARTra
-  还会打印 `Total number of optimal solutions: 24` 而只输出 1 个解。因此**不能**把“块数”当作
-  支持度分母：适配器优先采用工具声明的样本数，探测不到则如实标为 `integer_count`。
+  遇混合输入按各自适配器分组解析；若两组口径不同，**默认拒绝合并**
+  （`IncompatibleMergeError`），只有显式 `--allow-incompatible-merge` 才继续并留下诊断。
+- **权重口径不可通约**：`weight_semantics` 五取之一——
+  `support_over_printed_solutions`（全部最优解都被逐方案打印并计数时才成立）、
+  `support_over_replicate_blocks`（无声明值且各块叶子集合一致，确为同一家族重复运行；
+  ALE 无声明头行时取本文件解析到的调和树数，见 `ale.md` §3）、
+  `event_count_in_printed_solution`（只打印一个代表解却声明 N 个最优解 → 权重是打印解内的
+  事件计数）、`integer_count`（分母不可确立 → 整数计数）、
+  `posterior_frequency`（AleRax 上游已预聚合）。ALE 的 `N reconciled` 是真实采样次数，
+  仍按 `support_over_declared_samples` 计算。
+  ⚠️ **“调和块数”和“声明的解空间大小”都不是采样数**：RANGER-DTLx / ARTra 的块头按输入
+  **基因树**逐棵打印，ARTra 还会打印 `Total number of optimal solutions: 24` 而只输出 1 个解。
+  未打印的 23 个解未被观测，因此 `count/24` 不是支持度；适配器按**打印解内的事件计数**
+  输出，`min_support` 不删除计数 > 0 的事件。
+- **互反减法按工具分别设定**：只有 ALE 路径默认继承原版约定执行减法；RANGER-DTLx / ARTra /
+  ecceTERA / AleRax 默认保留上游计数/频率（可用 `--reciprocal-subtraction` 显式开启，
+  用 `--no-reciprocal-subtraction` 关闭 ALE 路径的减法）。诊断记录是否执行、
+  被抵消的边数与扣除权重，并保留逐条审计记录。
 - **统一元数据**：每条约束的 `metadata` 至少含四个通用键 `family`、`support`、`distance`、
   `weight_semantics`——其中 `distance` 为物种树拓扑距离，供 `--min-transfer-distance` 过滤，
   `weight_semantics` 标注该约束的权重口径（取值见
@@ -174,7 +180,7 @@ maxtic-next species.tree FAM1.dtl --from ranger -o constraints.tsv
 `detect_formats(paths)`：**该函数本身**要求多路径检测到**同一**工具，否则抛
 `MixedFormatError`（`ValueError` 子类，附 `groups`）——即单靠 `detect_formats` /
 `registry.convert_auto`（默认 `allow_mixed=False`）时混合输入需显式 `--from <tool>`；
-而 `api.rank` / `--from-auto` 会捕获该异常、按检测到的工具**分组各自解析后合并并告警**。
+而 `api.rank` / `--from-auto` 会按检测到的工具**分组各自解析**；若两组供体端点层级或权重口径不同，**默认拒绝合并**（`IncompatibleMergeError`），只有显式 `--allow-incompatible-merge` 才继续并记入诊断。
 
 ## 6. 扩展：注册自定义适配器
 

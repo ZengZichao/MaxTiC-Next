@@ -47,23 +47,22 @@ The example above → constraint `61 -> 62`.
   clade's branchingOut `speciesLocation="D"` is the donor → produce constraint `(D, R)`;
 - Each `<recGeneTree>` is treated as one reconciliation block; `<leaf geneName>` counts
   toward the family size.
-- **Support-denominator ruling** (`_parse_core`, three levels): (1) the scenario count
-  **declared by the tool itself** in the file (`Total number of optimal solutions: N`; when
-  several appear, the **maximum** is used) → `support_over_declared_samples`; (2) without a
-  declared value, **the block count is used whenever the number of blocks is greater than 0**
-  (`support_over_replicate_blocks`), together with a warning that "the support is
-  overestimated if ecceTERA actually enumerated more optimal reconciliations" — unlike
-  RANGER-DTLx / ARTra, ⚠️ this path does **not** check whether the blocks share an
-  identical leaf set; (3) only when no `<recGeneTree>` was parsed at all (blocks = 0) does
-  it degrade to `integer_count` (**integer counts**), in which case `min_support` has no
-  [0,1] support semantics.
+- **Support ruling** (`_parse_core`): (1) the declared
+  `Total number of optimal solutions: N` is unique, the number of parsed `<recGeneTree>`
+  blocks equals N, and all blocks share the same leaf set →
+  `support_over_printed_solutions` (only then is `count / N` an observed frequency);
+  (2) N is declared but fewer blocks were parsed → the weight is the **event count inside
+  the printed solution** (`event_count_in_printed_solution`) and `min_support` removes no
+  event with count > 0; (3) no declared value, more than one block and identical leaf sets
+  → `support_over_replicate_blocks`; (4) otherwise `integer_count` (**integer counts**).
+  Like RANGER-DTLx / ARTra it never treats a declared **state-space size** as a sample
+  count.
 
 ## 3. Support / Weight / Distance
 
-Same as RANGER-DTLx: per-block counting → reciprocal subtraction →
-`support = count / denominator` (denominator = the number of samples, i.e. the tool's
-declared value, or the block count when none is declared; see the three-level ruling in §2)
-→ keep `> min_support`; the donor endpoint is
+Same as RANGER-DTLx: per-block counting; **no reciprocal subtraction by default**
+(enable it explicitly with `reciprocal_subtraction=True`); the support ruling is in §2 and
+`min_support` removes no event under a count convention; the donor endpoint is
 the **donor itself** of `branchingOut speciesLocation` (`donor_itself`), one species
 level away from ALE's `parent_of_donor`.
 `distance = distance_from(receptor, donor)`; **self-loop exception**: when
