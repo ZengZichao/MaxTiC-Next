@@ -64,10 +64,13 @@ MaxTiC 的时间约束语义与转移是加性还是替换无关，故**默认�
 
 ## 4. 支持度 / 权重 / 距离 / 错误处理
 
-同 RANGER-DTLx：块内计数 → 互反减法 → `support = count / denominator`（分母 = 采样数，即工具
-声明值；无声明值时，**只有块数 > 1 且各块叶子集合完全一致**才以块数作分母，单块报告不在此列——
-ecceTERA 不校验叶子集合，见
-[eccetera.md](eccetera.md) §2）→ `> min_support`；
+同 RANGER-DTLx：块内计数；**默认不做互反减法**（ARTra 报告可能在不同最优解中双向列出同一
+转移，相减会改变证据；显式 `reciprocal_subtraction=True` /
+`--reciprocal-subtraction` 才执行）。支持度只在“打印方案数 == 声明的
+`Total number of optimal solutions`、声明值唯一且各方案叶子集合一致”时成立
+（`support_over_printed_solutions`）；ARTra 典型输出只打印一个代表解、却声明 N 个最优解，
+此时权重是**打印解内的事件计数**（`event_count_in_printed_solution`），`min_support` 不删除
+任何计数 > 0 的事件。
 `distance = distance_from(receptor, donor)`（**自环 `donor == receptor` 例外**：写 `distance = None`，
 不被 `--min-transfer-distance` 删除）；非法端点 / 过小家族被丢弃并**按原因计数上报**。
 ⚠️ ARTra 会打印 `Total number of optimal solutions: 24` 却只输出**一个**最优解，

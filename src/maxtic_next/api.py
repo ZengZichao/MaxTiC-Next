@@ -132,8 +132,12 @@ def rank(
     output_style: str = DEFAULT_OUTPUT_STYLE,
     force: bool = False,
     local_search_max_iterations: int = 0,
+    local_search_stop_strategy: str = "time_or_iterations",
     top_k: int = DEFAULT_NEAR_OPTIMAL_TOP_K,
     stop_check: Optional[Callable[[], bool]] = None,
+    allow_unrecognized_inputs: bool = False,
+    allow_incompatible_merge: bool = False,
+    reciprocal_subtraction: Optional[bool] = None,
 ) -> Result:
     """运行 MaxTiC 排序流程，返回 ``Result``。
 
@@ -203,7 +207,12 @@ def rank(
         output_style: 三输出文件命名风格，``"short"``（默认）或 ``"legacy"``。
         force: 允许覆盖已存在的产物文件（对应 CLI ``--force``）。
         local_search_max_iterations: 局部搜索迭代上限（0 = 仅受时长约束）。
-            用于把"固定 seed 可复现"的承诺扩展到 ``--ls > 0`` 路径。
+            配合 ``local_search_stop_strategy`` 决定停止条件。
+        local_search_stop_strategy: 局部搜索停止策略：
+            ``"time_or_iterations"``（默认，墙钟或迭代数先到为准）、
+            ``"iterations"``（纯迭代模式：墙钟不参与停止判断，只按迭代上限停）、
+            ``"time"``（只按墙钟停）。只有实际由迭代上限停止时，
+            结果元数据才把 ``local_search_deterministic`` 记为真。
         top_k: **近优解收集容量**：局部搜索期间为"稳健性/敏感性摘要"
             保留多少个**去重**近优排序；必须为 ``>= 1`` 的整数，默认 ``50``
             （``config.DEFAULT_NEAR_OPTIMAL_TOP_K``，与历史行为一致）。它同时是摘要能
@@ -211,6 +220,14 @@ def rank(
             生效值记入 ``run_metadata["params"]`` 与
             ``run_metadata["near_optimal_top_k"]``。对应 CLI
             ``--near-optimal-top-k``。
+        allow_unrecognized_inputs: 自动检测模式下是否允许跳过无法识别的输入。
+            默认 ``False``：任一输入无法识别即失败并列出全部路径；显式允许时跳过
+            的文件写入诊断 ``discarded_inputs`` 并给出醒目警告。
+        allow_incompatible_merge: 混合格式合并时，是否允许在供体端点层级或权重
+            语义冲突的情况下继续。默认 ``False``（拒绝合并）。
+        reciprocal_subtraction: 是否对互反转移做减法。``None``（默认）按工具取值：
+            只有 ALE 沿用原版约定，RANGER-DTLx / ARTra / ecceTERA / AleRax 保留
+            上游计数/频率、不做减法。显式布尔值会覆盖该默认并记入诊断。
         stop_check: **协作式取消回调**（``() -> bool``）：在局部搜索与
             MCMC 链的**迭代边界**打断计算，返回"截至取消点"的结果而不是抛异常。
             Studio（独立仓库）的「取消」按钮经其 ``cancellation.StopToken`` 注入该参数。
@@ -235,6 +252,7 @@ def rank(
         mcmc_thin=mcmc_thin,
         local_search_max_iterations=local_search_max_iterations,
         near_optimal_top_k=top_k,
+        local_search_stop_strategy=local_search_stop_strategy,
     )
 
     # 规范化约束路径为列表
@@ -295,6 +313,9 @@ def rank(
                     artra_transfer_kind=artra_transfer_kind,
                     min_endpoint_hit_rate=adapter_min_endpoint_hit_rate,
                     quiet=adapter_quiet,
+                    allow_unrecognized_inputs=allow_unrecognized_inputs,
+                    allow_incompatible_merge=allow_incompatible_merge,
+                    reciprocal_subtraction=reciprocal_subtraction,
                 )
                 resolved = cset_dry[0]
                 cset = cset_dry[1]
@@ -390,6 +411,9 @@ def rank(
             artra_transfer_kind=artra_transfer_kind,
             min_endpoint_hit_rate=adapter_min_endpoint_hit_rate,
             quiet=adapter_quiet,
+            allow_unrecognized_inputs=allow_unrecognized_inputs,
+            allow_incompatible_merge=allow_incompatible_merge,
+            reciprocal_subtraction=reciprocal_subtraction,
         )
         adapter_diagnostics = _adapter_diagnostics_of(cset)
         adapter_diagnostics.setdefault("from_tool", resolved)
@@ -464,6 +488,7 @@ def rank(
         lang=lang,
         constraint_files_merged=constraint_files_merged,
         local_search_max_iterations=local_search_max_iterations,
+        local_search_stop_strategy=local_search_stop_strategy,
     )
     result = ranker.run(
         print_summary=print_summary,
@@ -496,6 +521,9 @@ def _convert_via_registry(
     artra_transfer_kind: str,
     min_endpoint_hit_rate: Optional[float] = None,
     quiet: bool = False,
+    allow_unrecognized_inputs: bool = False,
+    allow_incompatible_merge: bool = False,
+    reciprocal_subtraction: Optional[bool] = None,
 ):
     """经注册表把上游输出转为统一约束集，返回 ``(解析到的工具名, ConstraintSet)``。
 
@@ -519,24 +547,21 @@ def _convert_via_registry(
         artra_transfer_kind=artra_transfer_kind,
         min_endpoint_hit_rate=min_endpoint_hit_rate,
         quiet=quiet,
+        reciprocal_subtraction=reciprocal_subtraction,
     )
     if tool == "auto":
-        try:
-            resolved = registry.detect_formats(cons_list)
-        except registry.MixedFormatError as exc:
-            # 嗅探结果已在异常里（分组），不再二次读取文件
-            sets = [
-                registry.convert(t, tree, paths, **conv_kwargs)
-                for t, paths in sorted(exc.groups.items())
-            ]
-            merged = registry.merge_constraint_sets(sets, quiet=bool(quiet))
-            return "auto+" + "+".join(sorted(exc.groups)), merged
-        if resolved is None:
-            raise ValueError(
-                "无法自动识别上游工具格式；请用 --from <tool> 显式指定"
-                f"（可用：{registry.REGISTRY.names()}）。"
-            )
-        return resolved, registry.convert(resolved, tree, cons_list, **conv_kwargs)
+        # 一次嗅探 + 输入守恒 + 口径冲突默认拒绝，全部交给 registry.convert_auto；
+        # 未识别路径不会再被静默漏掉。
+        cset = registry.convert_auto(
+            tree,
+            cons_list,
+            allow_mixed=True,
+            allow_unrecognized_inputs=allow_unrecognized_inputs,
+            allow_incompatible_merge=allow_incompatible_merge,
+            **conv_kwargs,
+        )
+        resolved = str(cset.diagnostics.get("resolved_tool") or "auto")
+        return resolved, cset
     return tool, registry.convert(tool, tree, cons_list, **conv_kwargs)
 
 

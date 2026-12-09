@@ -19,7 +19,7 @@ requirements:
   host:
     - python >=3.9
     - pip
-    - setuptools >=61.0
+    - setuptools >=77
   run:
     - python >=3.9
     # 交互式 HTML 报告所需（对应 pyproject 的 extras: report = jinja2>=3.0, plotly>=5.0）。

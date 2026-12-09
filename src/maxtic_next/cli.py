@@ -36,9 +36,10 @@ import math
 import sys
 from typing import List, Optional
 
-from maxtic_next import __version__ as PACKAGE_VERSION
+from maxtic_next import __revision__ as PACKAGE_REVISION, __version__ as PACKAGE_VERSION
 from maxtic_next import api
 from maxtic_next.config import (
+    DEFAULT_LOCAL_SEARCH_STOP_STRATEGY,
     DEFAULT_MCMC_ITERS,
     DEFAULT_MIN_ENDPOINT_HIT_RATE,
     DEFAULT_MIN_TRANSFER_DIST,
@@ -163,7 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
             "对物种树内部节点排序，以兼容水平基因转移（HGT）推导的加权时间约束。"
         ),
     )
-    parser.add_argument("--version", action="version", version=f"MaxTiC-Next {PACKAGE_VERSION}")
+    parser.add_argument("--version", action="version", version=f"MaxTiC-Next {PACKAGE_VERSION} ({PACKAGE_REVISION})")
     parser.add_argument(
         "species_tree",
         help="物种树文件路径（Newick，内部节点标签在 bootstrap 字段；"
@@ -424,6 +425,41 @@ def build_parser() -> argparse.ArgumentParser:
         "设为正数可让固定 --seed 的局部搜索路径跨机器可复现",
     )
     parser.add_argument(
+        "--local-search-stop",
+        dest="local_search_stop",
+        choices=["time_or_iterations", "iterations", "time"],
+        default=DEFAULT_LOCAL_SEARCH_STOP_STRATEGY,
+        help="局部搜索停止策略：time_or_iterations（默认，墙钟或迭代上限先到为准）、"
+        "iterations（纯迭代模式：墙钟不参与停止，只按 --local-search-max-iters 停，"
+        "跨机器可复现）、time（只按 --ls 时长停）。"
+        "结果元数据记录实际停止原因 local_search_stop_reason",
+    )
+    parser.add_argument(
+        "--allow-unrecognized-inputs",
+        action="store_true",
+        help="自动检测（--from-auto）时显式允许跳过无法识别的输入文件；"
+        "默认任一输入无法识别即报错并列出全部路径（避免静默丢文件）",
+    )
+    parser.add_argument(
+        "--allow-incompatible-merge",
+        action="store_true",
+        help="--from-auto 混合格式时，显式允许在供体端点层级或权重语义冲突的"
+        "情况下继续合并；默认拒绝（警告不足以使相加在科学上成立）",
+    )
+    parser.add_argument(
+        "--reciprocal-subtraction",
+        dest="reciprocal_subtraction",
+        action="store_true",
+        default=None,
+        help="对互反转移执行减法（仅 ALE 默认开启；其余四个工具默认保留上游计数/频率）",
+    )
+    parser.add_argument(
+        "--no-reciprocal-subtraction",
+        dest="reciprocal_subtraction",
+        action="store_false",
+        help="关闭互反减法（ALE 路径也可关闭，以保留原始采样计数）",
+    )
+    parser.add_argument(
         "--near-optimal-top-k",
         dest="near_optimal_top_k",
         type=_pos_int("近优解收集容量"),
@@ -492,7 +528,7 @@ Core options (defaults in parentheses):
   --random-type, --r {0,1,2} (0)          data randomization for control runs
   --min-transfer-distance, --d FLOAT (0)  keep distance > threshold
   --threshold-constraints, --ts FLOAT (0) drop the lowest-weight edges up to this share
-  --random-trees, --rd N (0)              random orders for the permutation test
+  --random-trees, --rd N (0)              random legal orders used as a reference distribution
   --near-optimal-top-k N (50)             collector capacity for the robustness summary
   --from {ale,ranger,eccetera,artra,alerax,auto}
   --from-auto                             detect the upstream format automatically
@@ -576,7 +612,11 @@ def main(argv: Optional[List[str]] = None) -> None:
             output_style=args.output_style,
             force=args.force,
             local_search_max_iterations=args.local_search_max_iters,
+            local_search_stop_strategy=args.local_search_stop,
             top_k=args.near_optimal_top_k,
+            allow_unrecognized_inputs=args.allow_unrecognized_inputs,
+            allow_incompatible_merge=args.allow_incompatible_merge,
+            reciprocal_subtraction=args.reciprocal_subtraction,
         )
     except FileExistsError as exc:
         sys.stderr.write(f"{exc}\n")

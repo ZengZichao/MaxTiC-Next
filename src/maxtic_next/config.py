@@ -24,6 +24,13 @@ RANDOM_TYPE_CHOICES = (0, 1, 2)
 # 局部搜索时长（秒）；原版 TIME_FOR_SEARCH，默认 0（关闭）
 DEFAULT_TIME_FOR_SEARCH = 0.0
 
+# 局部搜索停止策略：
+#   time_or_iterations：墙钟与迭代上限先到为准（历史默认，边界取决于机器负载）
+#   iterations：纯迭代模式，墙钟不参与停止判断（跨机器可复现）
+#   time：只按墙钟停（原版语义）
+LOCAL_SEARCH_STOP_STRATEGIES = ("time_or_iterations", "iterations", "time")
+DEFAULT_LOCAL_SEARCH_STOP_STRATEGY = "time_or_iterations"
+
 # 最小转移距离阈值（按 phylogenetic distance 列过滤）；原版 MIN_TRANSFER_DIST，默认 0
 DEFAULT_MIN_TRANSFER_DIST = 0
 

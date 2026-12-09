@@ -1,7 +1,7 @@
 # Contributing to MaxTiC-Next
 
 Thanks for your interest in contributing! This document covers the development
-setup, quality gates, and release conventions. 中文速览见文末。
+setup, quality checks, and release conventions. 中文速览见文末。
 
 ## Development setup
 
@@ -18,8 +18,8 @@ python -m pip install -e ".[dev,report]"   # dev toolchain + optional report dep
 
 ```bash
 pytest tests/ -v                               # full suite
-pytest tests/test_architecture_gates.py -v     # architecture & documentation gates
-python tools/coverage_gate.py core             # coverage floor check
+pytest tests/test_architecture_consistency.py -v     # architecture & documentation consistency checks
+python tools/coverage_check.py core             # coverage floor check
 ```
 
 CI runs the core matrix on Python 3.9–3.14, once with and once without
@@ -27,7 +27,7 @@ CI runs the core matrix on Python 3.9–3.14, once with and once without
 `ranking/reachability.py` and `tree/cache.py` must stay output-equivalent —
 this is guarded by dedicated equivalence tests.
 
-## Style gates (all blocking in CI)
+## Style checks (all blocking in CI)
 
 ```bash
 ruff check src tests tools benchmarks
@@ -74,7 +74,7 @@ repository license (CeCILL-2.1).
 - 开发安装：`pip install -e ".[dev,report]"`。核心算法零运行时依赖，请勿在
   `src/` 引入第三方运行库。
 - 提交前自检：`pytest tests/`、`ruff check`、`ruff format --check`、`mypy`、
-  `python tools/coverage_gate.py core`。
+  `python tools/coverage_check.py core`。
 - 提交信息使用 Conventional Commits；向 `main` 发起 PR，全部 CI 检查通过后
   才能合并（分支保护对所有人生效，含管理员）。
 - 发版：同时更新 `pyproject.toml` 与 `__init__.py` 中的版本号、`CITATION.cff`，

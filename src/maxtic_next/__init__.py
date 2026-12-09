@@ -17,11 +17,14 @@ with lateral gene transfers, Biorxiv doi.org/10.1101/127548
 """
 
 __version__ = "0.2.1"
+#: 本轮论文评估的源码修订标识（与 SOURCE_MANIFEST.json 的 revision_label 一致）。
+#: 它基于已发布的 0.2.1，但不是 PyPI/Zenodo 的 0.2.1 对象。
+__revision__ = "v0.2.1-review-2026-12"
 __author__ = "Zichao Zeng (曾子超, ORCID 0000-0001-6553-970X) — Python 3 rewrite; Eric Tannier — original MaxTiC"
 __license__ = "CECILL-2.1"
 __original_doi__ = "doi.org/10.1101/127548"
 
-__all__ = ["__version__", "rank", "build_constraints", "Tree", "Ranker"]
+__all__ = ["__version__", "__revision__", "rank", "build_constraints", "Tree", "Ranker"]
 
 from maxtic_next.tree.tree import Tree
 from maxtic_next.ranking.ranker import Ranker

@@ -134,7 +134,7 @@ maxtic-next species.tree constraints.tsv --target-clade 61 --target-clade-ancest
 
 ## 8.4 预检（dry-run）
 
-在正式排序前静态检查输入，**不消耗随机数、不修改数据**，可安全置于管线最前端：
+在正式排序前检查输入，**不消耗随机数、不修改原始输入、不执行排名**，可安全置于管线最前端。注意：适配器模式的预检会真实解析上游输出，可能写出显式给出的 `-o/--constraints-out` 与适配器缓存（`--ale-cache-dir` 等），归档输入也会解包到临时目录。
 
 ```bash
 maxtic-next species.tree constraints.tsv --dry-run

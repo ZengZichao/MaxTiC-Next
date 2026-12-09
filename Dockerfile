@@ -31,7 +31,7 @@
 
 # 版本与基础镜像参数化：
 # tag 必须可校验——`docker inspect` 读得到 LABEL，
-# 且 tests/test_architecture_gates.py 会断言它与 pyproject / __init__ / 配方一致。
+# 且 tests/test_architecture_consistency.py 会断言它与 pyproject / __init__ / 配方一致。
 ARG MAXTIC_VERSION=0.2.1
 ARG PYTHON_IMAGE=python:3.11-slim
 
@@ -58,7 +58,7 @@ COPY . /app
 # - pip install . 已按 pyproject 装上核心依赖，此处显式补齐 report 所需的两个。
 RUN python -m pip install --upgrade pip \
     && pip install . \
-    && pip install jinja2 plotly
+    && pip install "jinja2>=3.0,<4" "plotly>=5,<7"
 
 # 冒烟测试（默认注释掉以保持构建快速；取消注释即可在构建期验证入口点）
 # RUN maxtic-next --version && maxtic-next --help

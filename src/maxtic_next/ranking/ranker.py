@@ -34,6 +34,7 @@
 
 import sys
 import time
+import os
 from dataclasses import dataclass, field
 from functools import cmp_to_key
 import math
@@ -43,12 +44,14 @@ from maxtic_next.config import (
     DEFAULT_MCMC_BURN_IN_FRACTION,
     DEFAULT_MCMC_ITERS,
     DEFAULT_MCMC_THIN_DIVISOR,
+    DEFAULT_LOCAL_SEARCH_STOP_STRATEGY,
     DEFAULT_NEAR_OPTIMAL_TOP_K,
     DEFAULT_OUTPUT_STYLE,
     DEFAULT_SEED,
     MCMC_STATUS_NOTE,
     MCMC_TEMPERATURE_AUTO,
     MCMC_TEMPERATURE_DIVISOR,
+    LOCAL_SEARCH_STOP_STRATEGIES,
     MAX_NUMBER,
     OUTPUT_SUFFIXES,
     PARTIAL_ORDER_SENTINEL_EXCLUSIVE,
@@ -57,7 +60,12 @@ from maxtic_next.config import (
     THRESHOLD_CONSTRAINTS_MIN,
 )
 from maxtic_next.constraints.constraint import ConstraintSet
-from maxtic_next.io.output import format_summary, write_aux_file, write_three_files
+from maxtic_next.io.output import (
+    begin_output_run,
+    format_summary,
+    write_aux_file,
+    write_three_files,
+)
 from maxtic_next.io.parsing import validate_constraint_set
 from maxtic_next.random_ import RandomWrapper
 from maxtic_next.ranking.edge import EdgeBuilder
@@ -392,6 +400,7 @@ class Ranker:
         lang: str = "zh",
         constraint_files_merged: Optional[List[str]] = None,
         local_search_max_iterations: int = 0,
+        local_search_stop_strategy: str = DEFAULT_LOCAL_SEARCH_STOP_STRATEGY,
     ) -> None:
         # ---- 参数即校验（打错数字不得静默按"未生效"跑完）----
         self._validate_params(
@@ -406,6 +415,7 @@ class Ranker:
             mcmc_burn_in=mcmc_burn_in,
             mcmc_thin=mcmc_thin,
             local_search_max_iterations=local_search_max_iterations,
+            local_search_stop_strategy=local_search_stop_strategy,
         )
 
         self.tree = tree
@@ -439,8 +449,16 @@ class Ranker:
         self.lang = lang
         # 局部搜索迭代上限（0 = 仅受墙钟约束；> 0 使固定 seed 路径确定）
         self.local_search_max_iterations = local_search_max_iterations
+        # 局部搜索停止策略：time_or_iterations（默认）/ iterations（纯迭代）/ time
+        self.local_search_stop_strategy = local_search_stop_strategy
         # 本次运行合并了哪些约束文件（产物前缀只体现第一个文件，须显式记录）
         self.constraint_files_merged: List[str] = list(constraint_files_merged or [])
+        # 产物覆盖守卫的 run 令牌：由"进程 + 输入约束文件 + 输出前缀"组成。
+        # 同一逻辑任务的重复运行共享它（可覆写自己刚写出的文件）；换了输入或前缀
+        # 的独立任务则是新令牌，必须显式 --force 才能覆盖旧结果。
+        self._output_run_token = (
+            f"{os.getpid()}|{constraint_file}|{self.output_prefix}"
+        )
         # 供可选模块（MCMC）复用的边结构（run() 中赋值）
         self.edge: Dict[str, float] = {}
         self.edge_keys: List[str] = []
@@ -462,6 +480,7 @@ class Ranker:
         mcmc_thin: Optional[int],
         local_search_max_iterations: int = 0,
         near_optimal_top_k: int = DEFAULT_NEAR_OPTIMAL_TOP_K,
+        local_search_stop_strategy: str = DEFAULT_LOCAL_SEARCH_STOP_STRATEGY,
     ) -> None:
         def _num(name: str, v):
             if not isinstance(v, (int, float)) or isinstance(v, bool):
@@ -518,6 +537,17 @@ class Ranker:
             raise ValueError(
                 f"--local-search-max-iters 必须 >= 0（0 表示只受时长约束），"
                 f"收到 {local_search_max_iterations}。"
+            )
+        if local_search_stop_strategy not in LOCAL_SEARCH_STOP_STRATEGIES:
+            raise ValueError(
+                f"--local-search-stop 只能是 {list(LOCAL_SEARCH_STOP_STRATEGIES)} 之一"
+                f"（time_or_iterations=墙钟或迭代先到；iterations=纯迭代模式；"
+                f"time=只看墙钟），收到 {local_search_stop_strategy!r}。"
+            )
+        if local_search_stop_strategy == "iterations" and local_search_max_iterations <= 0:
+            raise ValueError(
+                "--local-search-stop iterations 需要同时给出正的 "
+                "--local-search-max-iters；否则局部搜索没有停止条件。"
             )
         # ：近优解收集容量必须 >= 1（同一判据也被 run(top_k=) 使用）
         check_near_optimal_top_k(near_optimal_top_k)
@@ -649,6 +679,9 @@ class Ranker:
         stop_check: Optional[Callable[[], bool]] = None,
     ) -> Result:
         warnings: List[str] = []
+        # 产物覆盖守卫是 **run-scoped**：本次运行开始即清空"已写出"登记，
+        # 避免长期驻留进程里上一次任务写过的路径被本次无 --force 覆盖。
+        begin_output_run(self._output_run_token)
         # 直接调用 ``_run_impl`` 的路径同样要卡住容量（run() 已归一化，这里是幂等重申）
         top_k = check_near_optimal_top_k(top_k)
 
@@ -847,12 +880,22 @@ class Ranker:
                 uninformative += edge[e]
                 to_leaf += edge[e]
             elif first in leaves and edge[e] < MAX_NUMBER:
-                uninformative += edge[e]
+                # 供体是叶：这是一个**独立的不可打分警告类**，不并入 uninformative。
+                # 旧实现同时加到 uninformative 与 from_leaf，使公开的四个子类之和
+                # 与 uninformative 总量在含叶供体数据上对不上。
                 from_leaf += edge[e]
             elif reach.can_reach(second, first) and edge[e] < MAX_NUMBER:
                 uninformative += edge[e]
                 trivial_conflict += edge[e]
                 to_anc += edge[e]
+
+        if from_leaf > 0:
+            warnings.append(
+                f"NOTE: {from_leaf} 的约束权重来自**供体是叶**的转移。这类约束在目标函数"
+                "中没有可定义的位置（叶不在排序中），因此单独计为**不可打分警告类**："
+                "不计入 uninformative 总量、也不参与目标值；四类（informative / "
+                "uninformative / reciprocal / from-leaf）之和等于总权重。"
+            )
 
         # 8. 互反约束减法（累加 trivial_conflict）
         edge_keys = sorted(edge.keys(), key=lambda k: edge[k], reverse=True)
@@ -949,23 +992,29 @@ class Ranker:
             )
 
         # 15. 局部搜索
+        #
+        # 运行条件：给了正的墙钟时长，或给出了正的迭代上限（后者允许
+        # "--local-search 0 --local-search-max-iters N" 的纯迭代运行）。
         sensitivity_summary = None
         local_search_value: Optional[float] = None
         ls_stats: Dict = {}
-        if self.time_for_search > 0:
+        iteration_only = self.local_search_stop_strategy == "iterations"
+        time_bounded = self.time_for_search > 0 and not iteration_only
+        run_local_search = time_bounded or self.local_search_max_iterations > 0
+        if run_local_search:
             if print_summary:
-                print(
-                    f"attempting a local search from the best found order, please wait "
-                    f"{self.time_for_search} seconds"
-                )
+                if time_bounded:
+                    print(
+                        f"attempting a local search from the best found order, please wait "
+                        f"{self.time_for_search} seconds"
+                    )
+                else:
+                    print(
+                        "attempting a local search from the best found order, limited to "
+                        f"{self.local_search_max_iterations} iterations (no wall-clock stop)"
+                    )
             value_computer = ValueComputer(edge, edge_keys)
             collector = NearOptimalCollector(top_k=top_k)
-            if not self.local_search_max_iterations:
-                warnings.append(
-                    "WARNING: --local-search > 0 以墙钟时长为停止条件，实际迭代次数依机器"
-                    "负载而变，因此固定 --seed **不保证跨机器复现**（默认 --ls 0 路径完全"
-                    "可复现）。需要确定性请设置 --local-search-max-iters。"
-                )
             order = optimisation_locale(
                 order,
                 edge,
@@ -981,9 +1030,21 @@ class Ranker:
                 checkpoint_path=self.checkpoint_path,
                 checkpoint_interval=self.checkpoint_interval,
                 max_iterations=self.local_search_max_iterations,
+                stop_strategy=self.local_search_stop_strategy,
                 stats_out=ls_stats,
                 stop_check=stop_check,
             )
+            if (
+                ls_stats.get("stop_reason") == "wall_clock"
+                and not ls_stats.get("cancelled")
+            ):
+                warnings.append(
+                    "WARNING: --local-search > 0 本次实际由**墙钟**停止（默认策略"
+                    " time_or_iterations），实际迭代次数依机器负载而变，因此固定 --seed"
+                    " **不保证跨机器复现**。需要确定性请用 --local-search-stop iterations "
+                    "并给出 --local-search-max-iters "
+                    f"{ls_stats.get('iterations', 0)}（纯迭代模式下结果只由种子与迭代数决定）。"
+                )
             if ls_stats.get("cancelled"):
                 # 取消不是错误：如实说明交付的是"截至取消点"的解
                 warnings.append(
@@ -998,17 +1059,19 @@ class Ranker:
             iters = ls_stats.get("iterations")
             elapsed = ls_stats.get("elapsed_sec")
             if (
-                self.time_for_search > 0
-                and not self.local_search_max_iterations
+                ls_stats.get("stop_reason") == "wall_clock"
                 and iters is not None
+                and not ls_stats.get("cancelled")
             ):
                 hint = (
                     f"NOTE: 本次局部搜索实际执行 {iters} 次迭代"
                     + (f"（{float(elapsed):.2f} 秒）" if elapsed is not None else "")
                     + f"，停止条件是墙钟 {self.time_for_search} 秒。"
-                    "跨机器复现请改用 --local-search-max-iters "
+                    "该路径不保证跨机器复现；跨机器复现请改用 "
+                    "--local-search-max-iters "
                     + str(iters)
-                    + "（迭代数一致时结果逐字节一致）。"
+                    + " 并配合 --local-search-stop iterations"
+                    "（纯迭代模式下结果只由种子与迭代数决定）。"
                 )
                 print(hint, file=sys.stderr)
             sensitivity_summary = collector.summary()
@@ -1031,16 +1094,19 @@ class Ranker:
         self.edge = edge
         self.edge_keys = edge_keys
 
-        # ---- 16.6 --random-trees 置换检验 ----
-        # p 值用 (k+1)/(n+1) 校正（Phipson & Smyth 2010），且检验对象为
-        # **最终交付序**（局部搜索之后），而非搜索前的启发式序。
+        # ---- 16.6 --random-trees 随机序参照 ----
+        # 这里比较的是**最终交付序**（局部搜索之后）与随机合法排序，p 值用
+        # (k+1)/(n+1) 校正（Phipson & Smyth 2010）。它是"交付序相对随机拓扑序的
+        # 极端程度"，不是对生物学时间信号的独立置换检验：交付序已经在同一批约束上
+        # 优化过，天然带有选择优势。因此输出与元数据统一称为
+        # random-order reference，不再称 permutation test。
         random_stats = None
         if self.random_trees > 0:
             # 原版在 --random-trees 时打印进度（MaxTiC.py:652-656）；这里同样给出反馈，
             # 但只写 stderr，以保持 stdout 仍是可机读的摘要。
             sys.stderr.write(
                 f"evaluating {self.random_trees} random orders"
-                " (permutation test, --random-trees) ...\n"
+                " (random-order reference, --random-trees) ...\n"
             )
             sys.stderr.flush()
             time0 = time.time()
@@ -1123,64 +1189,87 @@ class Ranker:
             mcmc_stopped_early = False
             if eff_burn_in > 0:
                 sampler.sample(eff_burn_in, burn_in=0, stop_check=stop_check)
-            mcmc_samples = sampler.sample(eff_iters, thin=max(1, eff_thin), stop_check=stop_check)
-            mcmc_stopped_early = bool(getattr(sampler, "last_stopped_early", False))
+                mcmc_stopped_early = bool(getattr(sampler, "last_stopped_early", False))
+            mcmc_samples = [] if mcmc_stopped_early else sampler.sample(
+                eff_iters, thin=max(1, eff_thin), stop_check=stop_check
+            )
+            mcmc_stopped_early = mcmc_stopped_early or bool(
+                getattr(sampler, "last_stopped_early", False)
+            )
             if not mcmc_samples:
-                raise RuntimeError(
-                    "MCMC 未产出任何样本（iters="
-                    f"{eff_iters}, thin={eff_thin}）"
-                    + (
-                        "：链在产出第一个样本之前就被**取消**（stop_check），"
-                        "本次运行没有可交付的后验近似样本。"
-                        if mcmc_stopped_early
-                        else "。"
-                    )
+                # 取消不是错误：返回结构化部分结果，而不是抛 RuntimeError
+                # （api 契约是"取消返回当前结果而不是抛异常"）。
+                mcmc_samples = []
+                energies = []
+                mean_e = None
+                min_e = None
+                n_unique = 0
+                mcmc_diagnostics_dict = {
+                    "temperature": eff_temp,
+                    "burn_in": eff_burn_in,
+                    "thin": eff_thin,
+                    "status_note": MCMC_STATUS_NOTE,
+                    "n_recorded_samples": 0,
+                    "n_unique_recorded": 0,
+                    "chain_n_samples": 0,
+                    "chain_n_unique_samples": 0,
+                }
+                chain_diag = dict(mcmc_diagnostics_dict)
+                print("[MCMC] 链在产出第一个保留样本之前被取消；本次不提供 MCMC 样本。")
+            else:
+                energies = [sampler.value_computer.value(s) for s in mcmc_samples]
+                mean_e = sum(energies) / len(energies)
+                min_e = min(energies)
+                n_unique = len({tuple(s) for s in mcmc_samples})
+                # 混合诊断（诊断必须与统计量一并展示，两处各有其用途）
+                #  * chain_diag：**抽稀前**的整条记录链 —— 相邻重复率 / ESS / 状态覆盖
+                #    只有在未抽稀的链上才有意义（抽稀本身就是为削弱自相关）；
+                #  * mcmc_diagnostics_dict：交付给用户的 ``mcmc_samples``（已抽稀）的
+                #    诊断，与 stdout"保留 N 个样本，其中唯一排序 M 个"同一口径。
+                # burn-in / thin 必须显式传入：链分两次推进时第二次 sample() 的
+                # burn-in 归零，不能让它覆盖真实值。
+                chain_diag = sampler.diagnostics(burn_in=eff_burn_in, thin=eff_thin)
+                mcmc_diagnostics_dict = compute_diagnostics(mcmc_samples, energies)
+                for key in (
+                    "temperature",
+                    "burn_in",
+                    "thin",
+                    "status_note",
+                    "state_space_size",
+                    "state_coverage_fraction",
+                    "states_visited",
+                ):
+                    if key in chain_diag:
+                        mcmc_diagnostics_dict[key] = chain_diag[key]
+                mcmc_diagnostics_dict["n_recorded_samples"] = len(mcmc_samples)
+                mcmc_diagnostics_dict["n_unique_recorded"] = n_unique
+                mcmc_diagnostics_dict["chain_n_samples"] = chain_diag.get("n_samples")
+                mcmc_diagnostics_dict["chain_n_unique_samples"] = chain_diag.get(
+                    "n_unique_samples"
                 )
-            energies = [sampler.value_computer.value(s) for s in mcmc_samples]
-            mean_e = sum(energies) / len(energies)
-            min_e = min(energies)
-            n_unique = len({tuple(s) for s in mcmc_samples})
-            # 混合诊断（诊断必须与统计量一并展示，两处各有其用途）
-            #  * chain_diag：**抽稀前**的整条记录链 —— 相邻重复率 / ESS / 状态覆盖
-            #    只有在未抽稀的链上才有意义（抽稀本身就是为削弱自相关）；
-            #  * mcmc_diagnostics_dict：交付给用户的 ``mcmc_samples``（已抽稀）的
-            #    诊断，与 stdout"保留 N 个样本，其中唯一排序 M 个"同一口径。
-            chain_diag = sampler.diagnostics()
-            mcmc_diagnostics_dict = compute_diagnostics(mcmc_samples, energies)
-            for key in (
-                "temperature",
-                "burn_in",
-                "thin",
-                "status_note",
-                "state_space_size",
-                "state_coverage_fraction",
-                "states_visited",
-            ):
-                if key in chain_diag:
-                    mcmc_diagnostics_dict[key] = chain_diag[key]
-            mcmc_diagnostics_dict["n_recorded_samples"] = len(mcmc_samples)
-            mcmc_diagnostics_dict["n_unique_recorded"] = n_unique
-            mcmc_diagnostics_dict["chain_n_samples"] = chain_diag.get("n_samples")
-            mcmc_diagnostics_dict["chain_n_unique_samples"] = chain_diag.get("n_unique_samples")
-            print(f"[MCMC] {MCMC_STATUS_NOTE}")
-            print(
-                "[MCMC] 口径声明：这是一条**初步实现**的 Metropolis–Hastings 链，"
-                "收敛诊断未经验证；链上样本彼此自相关（非独立观测），"
-                "未通过下列诊断前不得用作不确定性度量"
-            )
-            # 10 位有效数字：auto 公式的二进制尾数（22.183999999999997）不该泄进
-            # 人读的横幅。手册逐字引用本行。
-            print(
-                f"[MCMC] 温度 T={eff_temp:.10g}"
-                + (f"（auto：max(总权重,1)/{MCMC_TEMPERATURE_DIVISOR:g}）" if eff_temp_auto else "")
-                + f"；iters={eff_iters}、burn-in={eff_burn_in}、thin={eff_thin}"
-            )
-            print(
-                f"[MCMC] 保留 {len(mcmc_samples)} 个样本，其中唯一排序 {n_unique} 个；"
-                f"能量 mean={mean_e:.4f}, min={min_e:.4f}"
-                "（唯一样本数远低于样本数说明链未混合，均值不可用作不确定性度量）"
-            )
-            print(_mcmc_diagnostics_line(chain_diag))
+                print(f"[MCMC] {MCMC_STATUS_NOTE}")
+                print(
+                    "[MCMC] 口径声明：这是一条**初步实现**的 Metropolis–Hastings 链，"
+                    "收敛诊断未经验证；链上样本彼此自相关（非独立观测），"
+                    "未通过下列诊断前不得用作不确定性度量"
+                )
+                # 10 位有效数字：auto 公式的二进制尾数（22.183999999999997）不该泄进
+                # 人读的横幅。手册逐字引用本行。
+                print(
+                    f"[MCMC] 温度 T={eff_temp:.10g}"
+                    + (
+                        f"（auto：max(总权重,1)/{MCMC_TEMPERATURE_DIVISOR:g}）"
+                        if eff_temp_auto
+                        else ""
+                    )
+                    + f"；iters={eff_iters}、burn-in={eff_burn_in}、thin={eff_thin}"
+                )
+                print(
+                    f"[MCMC] 保留 {len(mcmc_samples)} 个样本，其中唯一排序 {n_unique} 个；"
+                    f"能量 mean={mean_e:.4f}, min={min_e:.4f}"
+                    "（唯一样本数远低于样本数说明链未混合，均值不可用作不确定性度量）"
+                )
+                print(_mcmc_diagnostics_line(chain_diag))
         else:
             mcmc_samples = None
             mcmc_stopped_early = False
@@ -1294,9 +1383,25 @@ class Ranker:
             "local_search_max_iterations": self.local_search_max_iterations,
             "local_search_iterations": ls_stats.get("iterations"),
             "local_search_elapsed_sec": ls_stats.get("elapsed_sec"),
-            # 机器可读地告诉下游"这次运行是否确定性的"
-            "local_search_deterministic": bool(self.local_search_max_iterations)
-            or self.time_for_search <= 0,
+            # 机器可读地告诉下游"这次运行是否确定性"：由**实际停止原因**决定，
+            # 不能只看"是否设置了迭代上限"（墙钟可能先到）。
+            "local_search_deterministic": (
+                (not run_local_search)
+                or (
+                    ls_stats.get("stop_reason") == "iteration_cap"
+                    and not ls_stats.get("cancelled")
+                )
+            ),
+            "local_search_stop_strategy": self.local_search_stop_strategy,
+            "local_search_stop_reason": (
+                ls_stats.get("stop_reason")
+                if run_local_search
+                else "not_run"
+            ),
+            "local_search_iterations_target": self.local_search_max_iterations,
+            "local_search_wall_clock_seconds": (
+                self.time_for_search if time_bounded else 0.0
+            ),
             # ：协作式取消是否真的在下层执行（stop_check 请求 vs 实际打断）
             "cancelled": bool(ls_stats.get("cancelled")) or bool(mcmc_stopped_early),
             "stop_check_requested": stop_check is not None,
@@ -1305,6 +1410,13 @@ class Ranker:
             "informative_count": len(informative_lines),
             "constraint_files_merged": self.constraint_files_merged,
             # ：上游适配器的机器可读诊断 + 本次距离过滤实况
+            "random_order_reference": bool(self.random_trees > 0),
+            "random_order_reference_note": (
+                "交付序相对随机合法排序的极端程度；交付序已在同一约束集上优化，"
+                "存在选择优势，不能解释为独立置换检验的显著性。"
+                if self.random_trees > 0
+                else ""
+            ),
             "adapter_diagnostics": dict(cset.diagnostics),
             "distance_filter": dict(distance_report),
         }

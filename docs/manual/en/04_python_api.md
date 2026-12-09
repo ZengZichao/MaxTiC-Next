@@ -128,7 +128,7 @@ def rank(species_tree_path, constraints_path,
 | `values` | dict | **always** `{"input":..,"greedy":..,"mixing":..,"best":..}` (`"best"` is written unconditionally); only when `local_search > 0` also `"local_search"` |
 | `uninformative` | dict | `{"total","to_desc","to_leaf","to_anc","to_itself"}` |
 | `uninformative_percent` | float/None | **= total ÷ `total_weight` × 100**, not the original's double-counting denominator |
-| `from_leaf` | float | Weight of constraints whose donor is a leaf (unsatisfiable, ignored in scoring) |
+| `from_leaf` | float | Weight of constraints whose donor is a leaf. This is a **separate, unscorable warning class**: leaves are not ordered, so `value()` cannot define a violation or a satisfaction for them; it is **not** folded into the `uninformative` total and does not enter the objective. The four public classes (informative / uninformative / reciprocal / from-leaf) sum to the total weight |
 | `trivial_conflict` | float | Trivially conflicting weight |
 | `total_weight` | float | Total constraint weight (computed **after** `--ts` removal when that option is active) |
 | `removed_by_threshold_weight` / `removed_by_threshold_count` | float / int | Weight and count removed by `--ts` |

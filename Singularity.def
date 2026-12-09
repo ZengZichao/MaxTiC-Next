@@ -26,7 +26,7 @@ From: python:3.11-slim
     cd /app
     python -m pip install --upgrade pip
     pip install .
-    pip install jinja2 plotly
+    pip install "jinja2>=3.0,<4" "plotly>=5,<7"
 
 %environment
     # 保证非交互与无字节码缓存

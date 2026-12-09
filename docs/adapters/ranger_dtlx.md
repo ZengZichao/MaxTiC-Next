@@ -31,14 +31,14 @@ m3 = LCA[g1, g4]: Transfer, Mapping --> 61, Edge, Parent = 65, Recipient --> 62
 > `Reconciliation for Gene Tree 1:` 与上游实际的 `(rooted)` 块头**都能识别**。
 
 一个文件可含多个 `Reconciliation for Gene Tree N` 块。
-⚠️ **块数不是采样分母**：上游按**输入基因树**逐棵打印块头，块 = 另一棵树，
-而非另一次采样。支持度分母现优先取报告**自己声明**的
-`Total number of optimal solutions: N`（`weight_semantics = support_over_declared_samples`）；
-报告里出现**多个**声明值时（RANGER-DTLx 为每棵基因树各打印一行）取**最大值**作分母并告警；
-仅当块数 > 1 且各块叶子集合一致（确为同一家族的重复调和）才退回
-`support_over_replicate_blocks`（ecceTERA 不校验各块叶子集合，见 [eccetera.md](eccetera.md) §2）；
-两者都不成立时权重按**整数计数**输出（`integer_count`），并明确告知
-`--ale-min-support` 阈值此时**不具 [0,1] 支持度语义**。
+⚠️ **块数不是采样分母，声明的“最优解总数”也不是观测样本数**：上游按**输入基因树**
+逐棵打印块头，块 = 另一棵树，而非另一次采样。只有“实际逐方案打印出来的最优解数 ==
+声明的 `Total number of optimal solutions: N`（声明值唯一、各方案叶子集合一致）”时，
+`count / N` 才是 `support_over_printed_solutions`。RANGER-DTLx 的典型输出只打印
+**一个代表解**却声明存在 N 个最优解；未打印的解未被观测，此时权重是
+**打印解内的事件计数**（`event_count_in_printed_solution`），`min_support` 不删除任何
+计数 > 0 的事件。多块且叶子集合一致时可退回 `support_over_replicate_blocks`；
+其余情形按 `integer_count` 输出。
 
 > **格式已求证**：本适配器解析的就是 RANGER-DTLx 实际写出的 `Mapping --> / Recipient -->`
 > 记录，字段来源已对照其源码与样本文件逐项核实。

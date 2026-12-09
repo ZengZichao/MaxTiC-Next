@@ -89,6 +89,8 @@ from maxtic_next.constraints.adapters._diagnostics import (
     new_diagnostics,
     passes_support,
     reciprocal_subtract,
+    resolve_reciprocal_subtraction,
+    apply_reciprocal_subtraction,
     warn,
     weight_and_support,
 )
@@ -469,6 +471,7 @@ class EcceTERAAdapter:
         min_endpoint_hit_rate: float = DEFAULT_MIN_ENDPOINT_HIT_RATE,
         resolve_numeric_ids: bool = True,
         quiet: bool = False,
+        reciprocal_subtraction: Optional[bool] = None,
     ) -> None:
         """初始化适配器。
 
@@ -483,6 +486,11 @@ class EcceTERAAdapter:
                 0 命中仍报错。
             resolve_numeric_ids: 是否把数字物种节点 ID 反解为物种树标签
                 （默认 ``True``；关掉即旧行为：数字端点一律丢弃）。
+            reciprocal_subtraction: 是否对互反转移做减法。``None``（默认）
+                按工具取值：ecceTERA **不**做（保留上游给出的计数/频率；同一
+                转移在不同最优解或后验样本中双向出现是常态），只有 ALE 路径
+                沿用原版 ``constraints_from_reconciliations.py`` 的约定。
+                诊断记录实际取值与扣除权重，便于审计。
             quiet: 不打印 stderr 摘要。
         """
         self.min_support = min_support
@@ -491,11 +499,14 @@ class EcceTERAAdapter:
         self.min_endpoint_hit_rate = min_endpoint_hit_rate
         self.resolve_numeric_ids = resolve_numeric_ids
         self.quiet = quiet
+        self.reciprocal_subtraction = resolve_reciprocal_subtraction(
+            "eccetera", reciprocal_subtraction
+        )
 
     @staticmethod
-    def _reciprocal_subtract(counts: Dict[str, int]) -> None:
+    def _reciprocal_subtract(counts: Dict[str, int], audit: Optional[Dict] = None) -> None:
         """互反减法（委托共用实现，含自环不抵消的修正，见 ``_diagnostics``）。"""
-        reciprocal_subtract(counts)
+        reciprocal_subtract(counts, audit)
 
     def _merge_payload(
         self,
@@ -512,7 +523,7 @@ class EcceTERAAdapter:
             stats["blocks_seen"] = blocks
             stats["sample_denominator"] = blocks
         cset.diagnostics.setdefault("files", []).append(stats)
-        self._reciprocal_subtract(transfers)
+        apply_reciprocal_subtraction(transfers, self.reciprocal_subtraction, stats)
         for key, cnt in transfers.items():
             if cnt <= 0:
                 stats["dropped_by_support"] = int(stats.get("dropped_by_support", 0)) + 1
@@ -638,6 +649,7 @@ def convert_from_eccetera(
     min_endpoint_hit_rate: float = DEFAULT_MIN_ENDPOINT_HIT_RATE,
     resolve_numeric_ids: bool = True,
     quiet: bool = False,
+    reciprocal_subtraction: Optional[bool] = None,
 ) -> ConstraintSet:
     """便捷函数：把 ecceTERA recPhyloXML 文件列表转换为 ``ConstraintSet``。
 
@@ -653,6 +665,8 @@ def convert_from_eccetera(
         min_endpoint_hit_rate: 端点命中率告警阈值（默认 0.5；0 命中必报错）。
         resolve_numeric_ids: 是否把数字物种节点 ID 反解回物种树标签（默认开）。
         quiet: 不打印 stderr 摘要。
+        reciprocal_subtraction: 是否对互反转移做减法；``None``
+            表示按工具默认值（本适配器默认**不**做）。
 
     Returns:
         统一 ``ConstraintSet``。
@@ -664,6 +678,7 @@ def convert_from_eccetera(
         min_endpoint_hit_rate=min_endpoint_hit_rate,
         resolve_numeric_ids=resolve_numeric_ids,
         quiet=quiet,
+        reciprocal_subtraction=reciprocal_subtraction,
     )
     return adapter.convert(
         species_tree,

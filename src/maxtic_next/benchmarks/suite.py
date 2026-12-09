@@ -17,7 +17,10 @@
   把聚合掉的重复对当成新约束；
 * **种子有效**：合成树的形状与标签确实由 ``seed`` 决定；
 * **正确性断言**：除计时外还独立重算交付序的 ``best_value``（与 ``values["best"]``、
-  与冲突约束权重和、与"不劣于任何启发式"三点对比），记为 ``correctness_ok``。
+  与冲突约束权重和、与"不劣于任何启发式"三点对比）。结论字段
+  ``correctness_ok`` 的**准确含义是"自洽"**：它不证明全局最优，也不替代与原版/
+  独立参考实现的等价性验证；同一条目里另有 ``verification_scope`` /
+  ``independent_reference_checked`` / ``optimality_proven`` 三个字段把口径写清楚。
 
 数据集为合成的**二叉树**（n 个内部节点、n+1 个叶子）与随机约束（|E| 条），不依赖真实
 ALE 或任何外部数据，保证可复现（受 ``seed`` 驱动）。
@@ -314,12 +317,18 @@ def verify_delivered_value(result) -> Dict:
         "matches_conflicting_sum": abs(delivered - conflict_sum) <= tol,
         "not_worse_than_heuristics": (not candidates or delivered <= min(candidates) + tol),
     }
-    checks["ok"] = bool(
+    checks["self_consistent_ok"] = bool(
         checks["finite_value"]
         and checks["matches_reported_best"]
         and checks["matches_conflicting_sum"]
         and checks["not_worse_than_heuristics"]
     )
+    # 口径分层：本函数只证明"交付序与本程序自己的输出自洽"，
+    # 既不证明全局最优，也不等同于与原版/独立参考实现的等价性。
+    checks["verification_scope"] = "self_consistency_only"
+    checks["independent_reference_checked"] = False
+    checks["optimality_proven"] = False
+    checks["ok"] = checks["self_consistent_ok"]
     return checks
 
 

@@ -26,36 +26,63 @@ receptor** branch"），而 `Mapping -->`/`branchingOut` 给的是事件所在�
 官方产物），只把约定**写进诊断**。
 
 `registry.merge_constraint_sets(sets)` 与 `registry.convert_auto(...,
-allow_mixed=True)` 在合并两种约定时：
+allow_mixed=True)` 在合并两种约定时**默认拒绝**（抛 `IncompatibleMergeError`）：
+同一边键在 `parent_of_donor` 与 `donor_itself` 下指向不同物种节点，相加后的约束集
+不再自洽。只有调用方显式给出 `allow_incompatible_merge=True`（CLI
+`--allow-incompatible-merge`）时才继续合并；此时：
 
 * stderr 打印“待合并的约束集来自**不同的供体端点层级约定**”警告；
 * `ConstraintSet.diagnostics["convention_conflict"] = ["donor_itself",
-  "parent_of_donor"]`（同样地，口径不可通约时记 `semantics_conflict`）。
+  "parent_of_donor"]`（同样地，口径不可通约时记 `semantics_conflict`）；
+* `diagnostics["incompatible_merge_allowed"] = True`，结果只能作探索性输出。
 
 因此 `--from-auto` 混用 ALE 与 RANGER-DTLx 系输出不会再静默地把分属两个端点层级的
-端点相加进同一条 edge——它会说出来。
+端点相加进同一条 edge——它默认直接报错。
 
-## 2. 权重口径：块数不是采样分母
+## 2. 权重口径：“声明的最优解总数”不是观测样本数
 
-`diagnostics["weight_semantics"]` 取以下四值之一（合并多口径时为 `mixed:a+b`），随每条
+`diagnostics["weight_semantics"]` 取以下五值之一（合并多口径时为 `mixed:a+b`），随每条
 约束的 `metadata["weight_semantics"]` 一起返回：
 
 | 口径 | 含义 | 何时使用 |
 |---|---|---|
-| `support_over_declared_samples` | `count / N`，N 为**工具自己声明**的样本数 | ALE 的 `<N> reconciled`；RANGER-DTLx/ARTra 的 `Total number of optimal solutions: N`（`DTL-algorithm.h:1785/:2224`、`output.txt:206`） |
-| `support_over_replicate_blocks` | `count / 块数` | **ALE**：无 `<N reconciled>` 头行时，取本文件实际解析到的调和树数作分母（`ale.py:640-651`，见 `docs/adapters/ale.md` §3）；**RANGER-DTLx / ARTra**：无声明值，且块数 > 1 并各块叶子集合完全一致（确为同一家族的重复调和）；会附警告。**该叶子集合校验只在 RANGER-DTLx / ARTra 的共享核心 `_recon_report._leaf_sets_consistent` 里做**；ecceTERA 不校验叶子集合，无声明值时只要块数 > 0 就取块数作分母（见 `docs/adapters/eccetera.md` §2） |
-| `integer_count` | **整数计数**，不是 [0,1] 支持度 | 无声明值且块数不可信（各块叶子集合不同 = 多棵不同基因树，或只有 1 块），或一个样本数、块数都拿不到 |
+| `support_over_printed_solutions` | `count / N`，N 为**实际逐方案打印出来的最优解数** | 打印的调和方案数 == 工具自己声明的 `Total number of optimal solutions`，声明值唯一，且各方案叶子集合一致（确属同一家族）。只有这时 `count/N` 才是“含该事件的观测方案数 / 观测方案总数” |
+| `support_over_replicate_blocks` | `count / 块数` | 无声明值，且各块叶子集合一致（同一家族的独立重复运行）。会附警告：块数只是重复调和的粗略代理 |
+| `event_count_in_printed_solution` | **打印解内的事件计数**，不是支持度 | 只打印了一个代表解、却声明存在 N 个最优解（RANGER-DTLx / ARTra 的常见输出）。其余 N−1 个解未被观测，不能假定它们不含该事件 |
+| `integer_count` | **整数计数**，不是 [0,1] 支持度 | 无声明值且块数不可信（各块叶子集合不同 = 多棵不同基因树，或只有 1 块） |
 | `posterior_frequency` | 上游已预聚合的后验频率 | AleRax 新旧两版汇总文件 `*_transfers.txt` / `*_meanTransfers.txt`（`alerax._TRANSFER_SUFFIXES`，不再除以任何分母） |
+
+ALE 的 `<N> reconciled` 是**真实采样次数**（N 次独立调和采样），因此仍归入
+`support_over_declared_samples`（`count / N` 是采样频率）。它与
+`Total number of optimal solutions` 有本质区别：后者是**状态空间大小**，不是采样次数。
+
+诊断里同时给出四个可分解字段：
+
+```
+n_declared_optimal_solutions    上游声明的最优解总数
+n_printed_reconciliation_blocks 实际打印出来的调和方案数
+n_independent_samples           真正可当作独立样本的个数
+n_event_occurrences             事件出现次数合计
+support_established             False = 权重是计数，min_support 不得当作 [0,1] 阈值
+support_basis                   本次口径的自然语言依据
+```
 
 要点：
 
-1. **真实 ARTra 输出**只打印 1 个最优解却声明 `Total number of optimal
-   solutions: 24` ⇒ 分母是 24。旧实现按“块数 = 1”归一化，于是全部权重为 `1.0`，
-   `--ale-min-support 0.95` 一类阈值成了空操作。
-2. 口径为 `integer_count` 时，`min_support` 仍在**同一数值**上比较（不会假装通过），
-   但 `[0,1]` 语义不再成立：`diagnostics["min_support_is_fractional"] = False`，
+1. **真实 ARTra 输出**声明 `Total number of optimal solutions: 24` 却只打印 1 个调和
+   方案：其余 23 个解的事件完全未知，因此权重是**打印解内的事件计数 1**，
+   不是伪精确的 `1/24`。默认 `--ale-min-support 0.05` 不会删除任何计数 > 0 的事件。
+2. 口径为 `event_count_in_printed_solution` / `integer_count` 时，
+   `diagnostics["min_support_is_fractional"] = False`，`min_support` 不再删除事件，
    并在 stderr 明确警告。
 3. 不同口径的权重**不可相加比较**：ALE 的 0.3 与 ARTra 的计数 3 不是同一回事。
+4. **互反减法按工具分别设定**：只有 ALE 路径沿用原版
+   `constraints_from_reconciliations.py` 的约定（默认执行）；RANGER-DTLx / ARTra /
+   ecceTERA / AleRax 默认**保留上游给出的计数/频率，不做减法**（同一转移在不同
+   最优解或后验样本中双向出现是常态）。显式 `reciprocal_subtraction=True/False`
+   （CLI `--reciprocal-subtraction` / `--no-reciprocal-subtraction`）可覆盖。
+   诊断记录 `reciprocal_subtraction_applied`、`n_reciprocal_edges_cancelled`、
+   `reciprocal_weight_removed` 与逐条 `reciprocal_audit`。
 
 ## 3. 丢弃必须可见
 
@@ -63,6 +90,10 @@ allow_mixed=True)` 在合并两种约定时：
 
 ```
 tool, donor_endpoint_convention, weight_semantics, sample_denominator,
+support_established, support_basis, n_declared_optimal_solutions,
+n_printed_reconciliation_blocks, n_independent_samples, n_event_occurrences,
+reciprocal_subtraction_applied, n_reciprocal_edges_cancelled,
+reciprocal_weight_removed, reciprocal_audit[],
 files_seen, blocks_seen, trees_seen, transfers_seen, transfers_resolved,
 transfers_unpaired, numeric_id_resolutions, constraints_kept, edges_kept,
 dropped_by_label_miss, dropped_by_support, dropped_by_family_size,
@@ -75,9 +106,10 @@ unresolved_endpoint_samples, species_label_samples, warnings[], per_file[]
 恒用下列中文标签，不随 locale 变化，故英文版文档同样原样保留（另附英译）：
 
 ```
-[artra] donor 端点约定=donor_itself 权重口径=support_over_declared_samples 分母=24
-端点命中率=100.0% | 文件=1 块=1 转移=13 保留=0 丢弃[标签不匹配=0, 支持度=13,
-家族规模=0, 家族规模探测失败=0, 自环=0]
+[artra] donor 端点约定=donor_itself 权重口径=event_count_in_printed_solution
+分母=不可确立 声明解数=24 打印解数=1 互反减法=未执行 端点命中率=100.0% |
+文件=1 块=1 转移=13 保留=13 丢弃[标签不匹配=0, 支持度=0, 家族规模=0,
+家族规模探测失败=0, 自环=0]
 ```
 
 三条硬性规则：

@@ -37,9 +37,9 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-# dev 提供覆盖率、lint 与类型门禁所需的工具链，全部属于开发期依赖，
+# dev 提供覆盖率、lint 与类型检查所需的工具链，全部属于开发期依赖，
 # 核心 `dependencies = []` 的零依赖承诺不受影响。
-# tomli 只在 Python < 3.11 上补齐标准库还没有的 tomllib（门禁测试要读 pyproject.toml）。
+# tomli 只在 Python < 3.11 上补齐标准库还没有的 tomllib（一致性检查要读 pyproject.toml）。
 dev = [
     "pytest>=8.0",
     "pytest-cov>=4.0",
@@ -68,14 +68,14 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 # ---------------------------------------------------------------------------
-# 质量门禁
+# 质量检查
 # ---------------------------------------------------------------------------
 [tool.coverage.run]
 source = ["src/maxtic_next"]
 
 [tool.coverage.report]
 show_missing = true
-# 覆盖率地板由 tools/coverage_gate.py 判定（core ≥85）。
+# 覆盖率地板由 tools/coverage_check.py 判定（core ≥85）。
 # 这里刻意不设 omit 与 fail_under：一处配置，作业读同一份 .coverage。
 
 [tool.coverage.paths]
@@ -91,7 +91,7 @@ extend-exclude = ["tests/data/original_maxitc"]
 
 [tool.ruff.lint]
 # 只启用能抓真 bug 的规则族：pycodestyle 的严重项（E4/E7/E9）、编译期错误（F）、
-# bugbear（B）与自我比较（PLR0124）；纯风格项交给格式化器，不进门禁。
+# bugbear（B）与自我比较（PLR0124）；纯风格项交给格式化器，不计入检查。
 select = ["E4", "E7", "E9", "F", "B", "PLR0124"]
 
 [tool.ruff.lint.per-file-ignores]
@@ -108,7 +108,7 @@ select = ["E4", "E7", "E9", "F", "B", "PLR0124"]
 python_version = "3.12"
 files = ["src/maxtic_next"]
 ignore_missing_imports = true
-# 算法与数据契约走硬门禁；benchmarks/report 的类型缺口主要来自可选依赖，
+# 算法与数据契约走硬性检查；benchmarks/report 的类型缺口主要来自可选依赖，
 # 由下方 overrides 处理。
 warn_unused_ignores = false
 show_error_codes = true

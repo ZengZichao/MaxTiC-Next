@@ -114,7 +114,7 @@ def rank(species_tree_path, constraints_path,
 | `values` | dict | **恒含** `{"input":..,"greedy":..,"mixing":..,"best":..}`（`"best"` 无条件写入）；仅 `local_search > 0` 时另有 `"local_search"` |
 | `uninformative` | dict | `{"total","to_desc","to_leaf","to_anc","to_itself"}` |
 | `uninformative_percent` | float/None | **= total ÷ `total_weight` × 100**（非原版双重计入的分母） |
-| `from_leaf` | float | 供体来自叶子的约束权重（无法满足，忽略于打分） |
+| `from_leaf` | float | 供体是叶的约束权重。这是**独立的不可打分警告类**：叶不在排序中，`value()` 无法为其定义违反/满足，故不计入 `uninformative` 总量、也不进入目标值；四个公开类（informative / uninformative / reciprocal / from-leaf）之和等于总权重 |
 | `trivial_conflict` | float | 平凡冲突权重 |
 | `total_weight` | float | 约束总权重（`--ts` 生效时为删边**之后**的口径） |
 | `removed_by_threshold_weight` / `removed_by_threshold_count` | float / int | `--ts` 删除的权重与条数 |

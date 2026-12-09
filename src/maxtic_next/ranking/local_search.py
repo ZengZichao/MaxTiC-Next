@@ -14,11 +14,14 @@
   ``maxtic_studio.cancellation.StopToken`` → ``api.rank(stop_check=...)`` → ``Ranker.run`` →
   本函数，在**迭代边界**真正打断搜索（返回截至当下的历史最优，并在 ``stats_out``
   记 ``cancelled=True``）。默认 ``None`` 时与原版行为完全一致。
-* **可复现性边界**：停止条件是**墙钟时长**，故 ``--local-search > 0`` 时
-  即使固定 ``--seed``，迭代次数也依机器负载而变，**不保证跨机器逐字节复现**；
-  只有默认路径（``--ls 0``）与显式设定 ``max_iterations`` 的路径是确定的。
-  ``Ranker.run()`` 在开启局部搜索时会打印同义警告，并把实际迭代次数记入
-  ``Result.run_metadata``。
+* **停止策略**（``stop_strategy``）：
+    - ``"time_or_iterations"``（默认）：墙钟与迭代上限先到为准（历史行为）；
+    - ``"iterations"``：**纯迭代模式**，墙钟不参与停止判断，只按迭代上限停。
+      这是唯一能保证"同种子、同迭代数 ⇒ 同结果"的跨机器路径；
+    - ``"time"``：只按墙钟停（原版语义）。
+  ``stats_out["stop_reason"]`` 记录实际停止原因
+  （``iteration_cap`` / ``wall_clock`` / ``cancelled`` / ``completed``），
+  ``Ranker`` 据此决定 ``local_search_deterministic``。
 
 > 注：本模块仅实现**核心搜索算法**（与原版逐字节等价的那部分）。
 > 基于局部搜索访问解的**稳健性/敏感性摘要**由 ``NearOptimalCollector`` 负责，
@@ -31,7 +34,7 @@ from typing import Callable, Dict, List, Optional
 
 from maxtic_next.config import MAX_NUMBER
 from maxtic_next.random_ import RandomWrapper, sample_two_distinct
-from maxtic_next.ranking.checkpoint import CheckpointManager
+from maxtic_next.ranking.checkpoint import CheckpointManager, checkpoint_fingerprint
 from maxtic_next.ranking.value import IncrementalValueComputer, ValueComputer, value
 from maxtic_next.robustness.sensitivity import NearOptimalCollector
 
@@ -53,6 +56,7 @@ def optimisation_locale(
     max_iterations: int = 0,
     stats_out: Optional[Dict] = None,
     stop_check: Optional[Callable[[], bool]] = None,
+    stop_strategy: str = "time_or_iterations",
 ) -> List[str]:
     """等价原版 ``optimisation_locale``，返回搜索得到的最佳排序。
 
@@ -62,7 +66,7 @@ def optimisation_locale(
         edge_keys: 参与计算的边键列表。
         rng: 随机包装器（受 ``--seed`` 驱动）。
         temperature: Metropolis 温度。
-        duration: 搜索时长（秒）。
+        duration: 搜索时长（秒）。``stop_strategy="iterations"`` 时忽略。
         order_input: 输入树给出的排序（用于采样相似度收集，供稳健性摘要使用）。
         similarity: 相似度函数（``similarity(a, b) -> float``），可选。保留参数以
             维持与既有调用方/测试的兼容；当前实现不再于热路径上计算相似度。
@@ -77,33 +81,73 @@ def optimisation_locale(
         checkpoint_path: 检查点文件路径；``None``（默认）表示禁用检查点。
         checkpoint_interval: 检查点自动保存间隔（秒），默认 60 秒。
         max_iterations: 迭代次数上限（``0`` = 不限，仅受 ``duration`` 约束）。
-            **可复现性钩子**：``duration`` 是墙钟时长，迭代次数依机器
-            负载而定，故 ``--ls > 0`` 时固定 ``--seed`` **不**保证跨机器复现；
-            传入正的 ``max_iterations`` 可得到"时长或迭代数先到为准"的确定路径。
-        stats_out: 可选字典，回填实际迭代次数 / 耗时 / 最优值，供上层记入元数据。
+        stats_out: 可选字典，回填实际迭代次数 / 耗时 / 最优值 / **实际停止原因**，
+            供上层记入元数据。
         stop_check: **协作式取消回调**（``() -> bool``）。它作为搜索主循环
             体的**第一条语句**被调用：返回真值时循环立即结束，函数**照常返回当前的
             历史最优排序**（不是异常，也不丢弃已找到的解），并在 ``stats_out`` 里记
             ``"cancelled": True`` 与实际迭代次数。默认 ``None``（不检查），故不传该
             参数时行为与原来**逐字节一致**。调用方约定见
             ``maxtic_studio.cancellation``（独立仓库，``StopToken.should_stop``）。
+        stop_strategy: ``"time_or_iterations"``（默认）/ ``"iterations"`` / ``"time"``。
+            ``"iterations"`` 是纯迭代模式：墙钟不参与停止判断，必须给出正的
+            ``max_iterations``。
 
     Returns:
         搜索得到的历史最优排序（被取消时为"截至取消点"的历史最优）。
     """
-    # temperature 必须 > 0（与 MCMCSampler.__init__ 一致）
     if temperature <= 0:
         raise ValueError("temperature 必须 > 0；如需纯贪心请把 local_search 设为 0。")
     if duration < 0:
         raise ValueError(f"duration（局部搜索时长）必须 >= 0，收到 {duration}。")
     if max_iterations < 0:
         raise ValueError(f"max_iterations 必须 >= 0，收到 {max_iterations}。")
+    if stop_strategy not in ("time_or_iterations", "iterations", "time"):
+        raise ValueError(
+            f"stop_strategy 只能是 'time_or_iterations' / 'iterations' / 'time'，"
+            f"收到 {stop_strategy!r}。"
+        )
+    if stop_strategy == "iterations" and max_iterations <= 0:
+        raise ValueError("stop_strategy='iterations' 需要正的 max_iterations。")
+    if stop_strategy == "time" and duration <= 0:
+        raise ValueError("stop_strategy='time' 需要正的 duration。")
 
-    # ---- 检查点管理器 ----
-    ckpt_mgr = CheckpointManager(checkpoint_path, checkpoint_interval)
+    # duration == 0 表示"没有墙钟预算"：此时即便策略里含时间项，也只按迭代上限停
+    # （``--local-search 0 --local-search-max-iters N`` 的纯迭代运行）。
+    use_wall_clock = stop_strategy in ("time_or_iterations", "time") and duration > 0
+    use_iterations = stop_strategy in ("time_or_iterations", "iterations")
+    if not use_wall_clock and not use_iterations:
+        raise ValueError("既没有墙钟也没有迭代上限，局部搜索没有停止条件。")
+    if not use_wall_clock and not max_iterations and stop_check is None:
+        # 没有墙钟、没有迭代上限、也没有取消回调：原版语义是"不搜索、原样返回"。
+        if stats_out is not None:
+            stats_out.update(
+                {
+                    "iterations": 0,
+                    "elapsed_sec": 0.0,
+                    "best_value": value(order, edge, edge_keys),
+                    "max_iterations": max_iterations,
+                    "stop_strategy": stop_strategy,
+                    "stop_reason": "no_stop_condition",
+                    "cancelled": False,
+                    "stop_requested": False,
+                }
+            )
+        return list(order)
+
+    # ---- 检查点管理器（身份指纹绑定本次边集与参数）----
+    fingerprint = checkpoint_fingerprint(
+        edge,
+        edge_keys,
+        temperature,
+        incremental,
+        max_iterations,
+        stop_strategy,
+    )
+    ckpt_mgr = CheckpointManager(checkpoint_path, checkpoint_interval, fingerprint=fingerprint)
     resumed_elapsed = 0.0
     resumed_iterations = 0
-    loaded_ckpt = ckpt_mgr.load() if ckpt_mgr.enabled else None
+    loaded_ckpt = ckpt_mgr.load()
 
     # ---- 增量计算器 ----
     inc: Optional[IncrementalValueComputer] = None
@@ -132,12 +176,9 @@ def optimisation_locale(
         if inc is not None:
             inc = IncrementalValueComputer(edge, edge_keys, order)
             current = inc.current_value
-        # 恢复收集器状态
+        # 恢复收集器状态（完整状态：保留集 + 历史访问计数 + 去重集合）
         if collector is not None and loaded_ckpt.collector_state is not None:
-            collector._visited = loaded_ckpt.collector_state.get("_visited", {})
-            saved_best = loaded_ckpt.collector_state.get("best_value")
-            if saved_best is not None:
-                collector.best_value = saved_best
+            collector.restore_state(loaded_ckpt.collector_state)
     else:
         current = value(order, edge, edge_keys) if inc is None else inc.current_value
         best = current
@@ -149,19 +190,27 @@ def optimisation_locale(
 
     iterations = resumed_iterations
     cancelled = False
+    stop_reason = "completed"
     time0 = time.time()
-    while time.time() - time0 + resumed_elapsed < duration:
-        # 协作式取消：停止检查是循环体的**第一条**语句 —— 取消请求到
-        # 真正停下的延迟不超过"已完成的最后一次迭代"，不会再多做一次邻域采样。
-        # 返回**已找到的历史最优**而非抛异常：取消不应毁掉已算出的部分结果。
+    while True:
+        # 停止判断：纯迭代模式下**不**读取墙钟。
         if stop_check is not None and stop_check():
             cancelled = True
+            stop_reason = "cancelled"
             break
-        if max_iterations and iterations >= max_iterations:
+        if use_iterations and max_iterations and iterations >= max_iterations:
+            stop_reason = "iteration_cap"
             break
+        if use_wall_clock and time.time() - time0 + resumed_elapsed >= duration:
+            stop_reason = "wall_clock"
+            break
+        if not use_wall_clock and not (max_iterations and use_iterations):
+            # 既没有墙钟也没有迭代上限：只有 stop_check 能停。
+            pass
         iterations += 1
         pair = sample_two_distinct(len(order), rng)
         if pair is None:
+            stop_reason = "single_node"
             break  # n < 2，无法交换
         i, j = pair
         a = min(i, j)
@@ -201,23 +250,18 @@ def optimisation_locale(
                 # 记录被接受的排序（零漂移：仅暂存，不消耗随机数）
                 if collector is not None:
                     collector.add(list(order), current)
-                # 历史最优更新。注：此判断放在"接受"分支之内（与原版放在循环体
-                # 之内、接受分支之外不同），二者在标准 Metropolis 准则下等价：
-                # v <= current 必被接受且 best <= current，故被拒绝的移动不可能
-                # 满足 v < best（旧注释把这一点说成"原版隐患"并不成立）。
-                if v < best:
-                    best = v
+                # 历史最优更新。**必须**用校正后的 current，而不是校正前的 trial v：
+                # commit_move 每 1000 次会用全量 value() 重算当前值，此时 v 与
+                # current 可能相差浮点漂移，若用 v 更新 best，就会出现
+                # best_order / best_value 与最终重算值短暂不一致。
+                if current < best:
+                    best = current
                     best_order = list(order)
 
         # ---- 检查点保存 ----
         elapsed = time.time() - time0 + resumed_elapsed
         if ckpt_mgr.should_save(elapsed):
-            collector_state = None
-            if collector is not None:
-                collector_state = {
-                    "_visited": collector._visited,
-                    "best_value": collector.best_value,
-                }
+            collector_state = collector.dump_state() if collector is not None else None
             ckpt_mgr.save(
                 current_order=order,
                 best_order=best_order,
@@ -230,13 +274,20 @@ def optimisation_locale(
             )
 
     # ---- 清理检查点 ----
-    ckpt_mgr.cleanup()
+    # 只有**正常完成**（迭代上限/墙钟）才删除检查点；取消或异常时保留，
+    # 便于用户在同一位置续跑。
+    if not cancelled:
+        ckpt_mgr.cleanup()
     if stats_out is not None:
         stats_out["iterations"] = iterations
         stats_out["elapsed_sec"] = time.time() - time0 + resumed_elapsed
         stats_out["best_value"] = best
         stats_out["max_iterations"] = max_iterations
+        stats_out["stop_strategy"] = stop_strategy
+        stats_out["stop_reason"] = stop_reason
         # ：取消是否真的在下层生效，必须由上层可见地记下来
         stats_out["cancelled"] = cancelled
         stats_out["stop_requested"] = stop_check is not None
+        if ckpt_mgr.last_rejected_reason:
+            stats_out["checkpoint_rejected"] = ckpt_mgr.last_rejected_reason
     return best_order

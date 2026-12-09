@@ -76,6 +76,8 @@ from maxtic_next.constraints.adapters._diagnostics import (
     finalize_adapter_diagnostics,
     new_diagnostics,
     reciprocal_subtract,
+    apply_reciprocal_subtraction,
+    resolve_reciprocal_subtraction,
 )
 from maxtic_next.constraints.adapters._species import (
     species_labels_digest as _species_digest,
@@ -416,6 +418,7 @@ class ALEAdapter:
         cache_dir: Optional[str] = None,
         source: str = DEFAULT_SOURCE,
         quiet: bool = False,
+        reciprocal_subtraction: Optional[bool] = None,
     ) -> None:
         """初始化适配器。
 
@@ -430,6 +433,9 @@ class ALEAdapter:
                 （调和事件，``constraints_from_reconciliations.py`` 的
                 ``donnor_search``/``receptor_search`` 分支）。
             quiet: 不在 stderr 打印口径声明与摘要（诊断仍随结果返回）。
+            reciprocal_subtraction: 是否对互反转移做减法。``None``（默认）沿用
+                原版 ``constraints_from_reconciliations.py`` 的约定（执行减法）；
+                这是 ALE 路径的历史口径，其余四个适配器默认**不**做。
         """
         if source not in ("rec", "trf"):
             raise ValueError(f"source 必须为 'rec' 或 'trf'，收到 {source!r}")
@@ -439,6 +445,9 @@ class ALEAdapter:
         self.cache_dir = cache_dir
         self.source = source
         self.quiet = quiet
+        self.reciprocal_subtraction = resolve_reciprocal_subtraction(
+            "ale", reciprocal_subtraction
+        )
         # 现存物种（物种树叶子名），供端点合法性判断
         self.extant_species = set(species_tree.get_leaves_names())
         # 惰性缓存：label -> parent_label 映射（供 ProcessPoolExecutor worker 使用）
@@ -659,9 +668,13 @@ class ALEAdapter:
                 "旧实现在此静默丢弃该家族的全部约束。"
             )
 
-        # 互反减法（等价原版，按家族分别处理）
-        self._reciprocal_subtract(constraints_trf)
-        self._reciprocal_subtract(constraints_rec)
+        # 互反减法（等价原版，按家族分别处理）：ALE 默认执行，可在构造器/API 关闭。
+        apply_reciprocal_subtraction(
+            constraints_trf, self.reciprocal_subtraction, stats
+        )
+        apply_reciprocal_subtraction(
+            constraints_rec, self.reciprocal_subtraction, stats
+        )
         # 选择约束来源（rec / trf）
         chosen = constraints_rec if self.source == "rec" else constraints_trf
         for key, cnt in chosen.items():
@@ -875,6 +888,7 @@ def convert_from_ale(
     max_workers: Optional[int] = None,
     parallel: str = "process",
     quiet: bool = False,
+    reciprocal_subtraction: Optional[bool] = None,
 ) -> ConstraintSet:
     """便捷函数：把 ALE ``.uml_rec`` 文件列表转换为 ``ConstraintSet``。
 
@@ -889,6 +903,8 @@ def convert_from_ale(
         max_workers: 并行解析进程/线程数（``None`` 取默认；见 ``ALEAdapter.convert``）。
         parallel: 并行模式，``"process"``（默认）或 ``"thread"``。
         quiet: 不打印 stderr 的口径声明与摘要。
+        reciprocal_subtraction: 是否对互反转移做减法；``None`` 表示沿用原版
+            ALE 约束生成器的约定（执行减法）。
 
     Returns:
         统一 ``ConstraintSet``。
@@ -900,6 +916,7 @@ def convert_from_ale(
         cache_dir=cache_dir,
         source=source,
         quiet=quiet,
+        reciprocal_subtraction=reciprocal_subtraction,
     )
     return adapter.convert(
         rec_files, output_path=output_path, max_workers=max_workers, parallel=parallel

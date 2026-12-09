@@ -31,8 +31,9 @@ from maxtic_next.constraints.adapters._diagnostics import (
     CONVENTION_PARENT_OF_DONOR,
     LabelMismatchError,
     UpstreamParseError,
-    WEIGHT_DECLARED_SUPPORT,
     WEIGHT_INTEGER_COUNT,
+    WEIGHT_REPRESENTATIVE_COUNT,
+    WEIGHT_SUPPORT_OVER_SOLUTIONS,
 )
 from maxtic_next.constraints.adapters._recon_report import (
     parse_reconciliation_report_detailed,
@@ -123,8 +124,9 @@ class TestAleDefaultSource:
 #  /  —— 声明样本数是分母；不可确立时是整数计数
 # ======================================================================
 class TestSampleDenominator:
-    def test_declared_optimal_solution_count_is_denominator(self):
-        """真实形状：声明 24 个最优解、只打印 1 个 => 分母 24、权重 1/24。"""
+    def test_one_printed_of_many_declared_is_a_count_not_a_support(self):
+        """声明 24 个最优解、只打印 1 个：其余 23 个未观测，
+        因此权重是**该打印解内的事件计数 1**，而不是伪精确的 1/24。"""
         sp = _tree(os.path.join(ARTRA_DECL, "species.tree"))
         cset = convert_from_artra(
             sp,
@@ -136,26 +138,47 @@ class TestSampleDenominator:
         diag = cset.diagnostics
         assert diag["blocks_seen"] == 1
         assert diag["declared_sample_counts"] == [24]
-        assert diag["sample_denominator"] == 24
-        assert diag["weight_semantics"] == WEIGHT_DECLARED_SUPPORT
+        assert diag["n_declared_optimal_solutions"] == 24
+        assert diag["n_printed_reconciliation_blocks"] == 1
+        assert diag["n_independent_samples"] == 0
+        assert diag["n_event_occurrences"] == 2
+        assert diag["sample_denominator"] is None
+        assert diag["support_established"] is False
+        assert diag["weight_semantics"] == WEIGHT_REPRESENTATIVE_COUNT
         for w in cset.informative_edges().values():
-            assert w == pytest.approx(1.0 / 24.0)
-        assert diag["min_support_is_fractional"] is True
-
-    def test_support_threshold_is_no_longer_a_silent_noop(self):
-        """旧实现：块数=1 => 权重恒 1.0 => min_support 0.95 全保留（空操作）。
-        现在 1/24 < 0.05 默认阈值即被丢弃，且丢弃数可见。"""
-        sp = _tree(os.path.join(ARTRA_DECL, "species.tree"))
-        kept = convert_from_artra(
+            assert w == pytest.approx(1.0)
+        assert diag["min_support_is_fractional"] is False
+        # 默认 0.05 不得把这些真实转移静默删掉
+        default = convert_from_artra(
             sp,
             [os.path.join(ARTRA_DECL, "FAM1.txt")],
             min_family_size=0,
-            min_support=0.95,
+            min_support=0.05,
             quiet=True,
         )
-        assert len(kept) == 0
-        assert kept.diagnostics["dropped_by_support"] == 2
-        assert kept.diagnostics["transfers_seen"] == 2
+        assert len(default) == 2
+        assert default.diagnostics["dropped_by_support"] == 0
+
+    def test_support_fraction_requires_all_optimal_solutions_printed(self, tmp_path):
+        """只有当打印方案数 == 声明解数（且同一家族）时，count/N 才是支持度。"""
+        sp = _tree(os.path.join(RANGER, "species.tree"))
+        lines = []
+        for _ in range(3):
+            lines += [
+                "Reconciliation for Gene Tree 1:",
+                "g1: Leaf Node",
+                "g2: Leaf Node",
+                "m1 = LCA[a,b]: Transfer, Mapping --> 61, Recipient --> 62",
+            ]
+        lines.append("Total number of optimal solutions: 3")
+        f = _write(tmp_path / "all_printed.dtl", "\n".join(lines) + "\n")
+        cset = convert_from_ranger_dtl(sp, [f], min_family_size=0, quiet=True)
+        diag = cset.diagnostics
+        assert diag["weight_semantics"] == WEIGHT_SUPPORT_OVER_SOLUTIONS
+        assert diag["sample_denominator"] == 3
+        assert diag["support_established"] is True
+        # 3 个打印方案都含该事件 => 支持度 3/3 = 1.0
+        assert cset.informative_edges()["61,62"] == pytest.approx(1.0)
 
     def test_integer_counts_when_denominator_unestablished(self, tmp_path, capsys):
         """多块且叶子集合不同（= 多棵不同基因树）：不得用块数当分母，
@@ -223,7 +246,10 @@ class TestSampleDenominator:
         transfers, blocks, fam, stats = parse_reconciliation_report_detailed(lines, {"61", "62"})
         assert (transfers, blocks, fam) == ({"61,62": 1}, 1, 1)
         assert stats["declared_sample_counts"] == [24]
-        assert stats["weight_semantics"] == WEIGHT_DECLARED_SUPPORT
+        assert stats["n_declared_optimal_solutions"] == 24
+        assert stats["n_printed_reconciliation_blocks"] == 1
+        assert stats["weight_semantics"] == WEIGHT_REPRESENTATIVE_COUNT
+        assert stats["support_established"] is False
 
 
 # ======================================================================
@@ -352,7 +378,7 @@ class TestTopologyAwareCache:
         # 拓扑指纹不同
         assert species_topology_digest(a) != species_topology_digest(b)
         assert species_cache_identity(a) != species_cache_identity(b)
-        assert species_cache_identity(a).startswith("v2|")
+        assert species_cache_identity(a).startswith("v3|")
 
     def test_ale_cache_dir_is_not_reused_across_topologies(self, tmp_path):
         sp_a = _tree(os.path.join(ALE_TOPO, "species_a.tree"))
@@ -573,7 +599,7 @@ class TestEndpointConventions:
         # 每条约束也带口径元数据，聚合后可逐条追溯
         assert all(c.metadata["weight_semantics"] for c in ale)
 
-    def test_merging_mixed_conventions_warns(self, capsys):
+    def test_merging_mixed_conventions_is_rejected_by_default(self, capsys):
         sp = _tree(os.path.join(RANGER, "species.tree"))
         ale_sp = _tree(os.path.join(ALE_DIR, "species.tree"))
         ale = convert_from_ale(
@@ -582,9 +608,19 @@ class TestEndpointConventions:
         ran = convert_from_ranger_dtl(
             sp, [os.path.join(RANGER, "FAM1.dtl")], min_family_size=0, quiet=True
         )
-        merged = registry.merge_constraint_sets([ale, ran])
+        # 默认拒绝：警告不足以使"相差一个物种层级的端点相加"在科学上成立
+        with pytest.raises(registry.IncompatibleMergeError) as excinfo:
+            registry.merge_constraint_sets([ale, ran])
+        assert "不同的供体端点层级约定" in str(excinfo.value)
+        assert excinfo.value.conflicts["donor_endpoint_convention"] == [
+            CONVENTION_DONOR_ITSELF,
+            CONVENTION_PARENT_OF_DONOR,
+        ]
+        # 显式允许时才合并，并留痕
+        merged = registry.merge_constraint_sets([ale, ran], allow_incompatible=True)
         err = capsys.readouterr().err
         assert "不同的供体端点层级约定" in err
+        assert merged.diagnostics["incompatible_merge_allowed"] is True
         assert merged.diagnostics["convention_conflict"] == [
             CONVENTION_DONOR_ITSELF,
             CONVENTION_PARENT_OF_DONOR,
@@ -610,7 +646,16 @@ class TestEndpointConventions:
         # 默认：混合格式仍然抛错（保持既有 CLI 语义）
         with pytest.raises(ValueError):
             registry.convert_auto(sp, inputs)
-        merged = registry.convert_auto(sp, inputs, allow_mixed=True, min_family_size=0, quiet=True)
+        with pytest.raises(registry.IncompatibleMergeError):
+            registry.convert_auto(sp, inputs, allow_mixed=True, min_family_size=0, quiet=True)
+        merged = registry.convert_auto(
+            sp,
+            inputs,
+            allow_mixed=True,
+            allow_incompatible_merge=True,
+            min_family_size=0,
+            quiet=True,
+        )
         assert "不同的供体端点层级约定" in capsys.readouterr().err
         assert len(merged.constraints) >= 3
         assert {m["tool"] for m in merged.diagnostics["merged_from"]} == {"ale", "ranger"}

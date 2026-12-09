@@ -44,31 +44,55 @@ As a result, mixing ALE and RANGER-DTLx-family output under `--from-auto` no lon
 silently adds endpoints taken from two different species levels into the same edge —
 it says so.
 
-## 2. Weight Convention: the Block Count Is Not the Sampling Denominator
+## 2. Weight semantics: a declared state-space size is not an observed sample count
 
-`diagnostics["weight_semantics"]` takes one of the following four values (or
-`mixed:a+b` when sets with several conventions are merged), and is returned together
-with each constraint's `metadata["weight_semantics"]`:
+`diagnostics["weight_semantics"]` takes one of five values (`mixed:a+b` when a batch
+mixes conventions); the same value is attached to every constraint's
+`metadata["weight_semantics"]`:
 
-| Convention | Meaning | When used |
+| Value | Meaning | When it applies |
 |---|---|---|
-| `support_over_declared_samples` | `count / N`, where N is the sample count **declared by the tool itself** | ALE's `<N> reconciled`; RANGER-DTLx/ARTra's `Total number of optimal solutions: N` (`DTL-algorithm.h:1785/:2224`, `output.txt:206`) |
-| `support_over_replicate_blocks` | `count / number of blocks` | **ALE**: when there is no `<N reconciled>` header line, the number of reconciliations actually parsed in this file is used as the denominator (`ale.py:640-651`, see `docs/adapters/ale.en.md` §3); **RANGER-DTLx / ARTra**: no declared value, and more than one block whose leaf sets are exactly identical (genuine replicate reconciliations of the same family); a warning is attached. **This leaf-set check exists only in the RANGER-DTLx / ARTra shared core (`_recon_report._leaf_sets_consistent`)**; ecceTERA does not check leaf sets and, when there is no declared value, uses the block count as the denominator whenever the number of blocks is greater than 0 (see `docs/adapters/eccetera.en.md` §2) |
-| `integer_count` | **Integer counts**, not [0,1] support values | No declared value and the block count is not trustworthy (blocks with different leaf sets = multiple distinct gene trees, or only a single block), or neither a sample count nor a block count can be obtained at all |
-| `posterior_frequency` | Posterior frequencies pre-aggregated upstream | both versions of AleRax's summary files, `*_transfers.txt` / `*_meanTransfers.txt` (`alerax._TRANSFER_SUFFIXES`; no longer divided by any denominator) |
+| `support_over_printed_solutions` | `count / N`, where N is the number of optimal solutions **actually printed and counted one by one** | the number of printed reconciliation blocks equals the declared `Total number of optimal solutions`, the declared value is unique, and all blocks share the same leaf set (same gene family). Only then is `count/N` an observed frequency |
+| `support_over_replicate_blocks` | `count / number of blocks` | no declared value, but all blocks share the same leaf set (independent repeated runs of one family); a warning states that the block count is only a proxy |
+| `event_count_in_printed_solution` | **event count inside the printed solution**, not a support | one representative solution printed while N optimal solutions are declared (the usual RANGER-DTLx / ARTra output); the other N-1 solutions were never observed |
+| `integer_count` | **integer count**, not a [0,1] support | no declared value and the block count is untrustworthy (different leaf sets, or a single block) |
+| `posterior_frequency` | upstream posterior frequency | AleRax `*_transfers.txt` / `*_meanTransfers.txt` (no further normalisation) |
+
+ALE's `<N> reconciled` is a **true sample count** (N independent reconciliations), so it
+remains `support_over_declared_samples` (`count / N` is a sampling frequency). It is
+essentially different from `Total number of optimal solutions`, which is a **state-space
+size**, not a sample size.
+
+Four decomposable fields are exported:
+
+```
+n_declared_optimal_solutions    optimal solutions declared by the tool
+n_printed_reconciliation_blocks reconciliation blocks actually printed
+n_independent_samples           how many of them are true independent samples
+n_event_occurrences             total event occurrences
+support_established             False = weights are counts; min_support is not a [0,1] threshold
+support_basis                   human-readable basis for this batch
+```
 
 Key points:
 
-1. **Real ARTra output** prints only 1 optimal solution yet declares
-   `Total number of optimal solutions: 24` ⇒ the denominator is 24. The old
-   implementation normalized by "number of blocks = 1", so all weights became `1.0`
-   and thresholds such as `--ale-min-support 0.95` became no-ops.
-2. Under the `integer_count` convention, `min_support` is still compared against the
-   **same numeric values** (it does not pretend to pass), but the `[0,1]` semantics no
-   longer hold: `diagnostics["min_support_is_fractional"] = False`, with an explicit
-   warning on stderr.
-3. Weights under different conventions **must not be added or compared**: ALE's 0.3 and
-   ARTra's count of 3 are not the same thing.
+1. The real ARTra report declares `Total number of optimal solutions: 24` but prints one
+   reconciliation: the other 23 were never observed, so the weight is the **event count 1
+   inside the printed solution**, not a pseudo-precise `1/24`. The default
+   `--ale-min-support 0.05` deletes no event with count > 0.
+2. For `event_count_in_printed_solution` / `integer_count`,
+   `diagnostics["min_support_is_fractional"] = False`; `min_support` no longer removes
+   events and a warning says so on stderr.
+3. Weights from different conventions are **not additive**: ALE's 0.3 and ARTra's count 3
+   are not the same quantity.
+4. **Reciprocal subtraction is a per-tool choice**: only the ALE path inherits the original
+   `constraints_from_reconciliations.py` convention (enabled by default). RANGER-DTLx /
+   ARTra / ecceTERA / AleRax keep the upstream counts/frequencies and **do not subtract**
+   by default (the same transfer may legitimately appear in both directions across optimal
+   solutions or posterior samples). Override explicitly with `reciprocal_subtraction` /
+   `--[no-]reciprocal-subtraction`. Diagnostics record
+   `reciprocal_subtraction_applied`, `n_reciprocal_edges_cancelled`,
+   `reciprocal_weight_removed` and a per-edge `reciprocal_audit`.
 
 ## 3. Drops Must Be Visible
 
@@ -77,6 +101,10 @@ least:
 
 ```
 tool, donor_endpoint_convention, weight_semantics, sample_denominator,
+support_established, support_basis, n_declared_optimal_solutions,
+n_printed_reconciliation_blocks, n_independent_samples, n_event_occurrences,
+reciprocal_subtraction_applied, n_reciprocal_edges_cancelled,
+reciprocal_weight_removed, reciprocal_audit[],
 files_seen, blocks_seen, trees_seen, transfers_seen, transfers_resolved,
 transfers_unpaired, numeric_id_resolutions, constraints_kept, edges_kept,
 dropped_by_label_miss, dropped_by_support, dropped_by_family_size,
@@ -89,14 +117,16 @@ and prints a one-line stderr summary. The line below is the program's **literal*
 output: `_diagnostics.summary_line()` always uses the Chinese labels shown, regardless
 of the locale, so it is reproduced verbatim rather than translated (English gloss:
 "[artra] donor endpoint convention=donor_itself, weight convention=
-support_over_declared_samples, denominator=24, endpoint hit rate=100.0% | files=1
-blocks=1 transfers=13 kept=0 dropped[label mismatch=0, support=13, family size=0,
-family-size probe failed=0, self-loop=0]"):
+event_count_in_printed_solution, denominator=not establishable, declared solutions=24,
+printed solutions=1, reciprocal subtraction=not applied, endpoint hit rate=100.0% |
+files=1 blocks=1 transfers=13 kept=13 dropped[label mismatch=0, support=0,
+family size=0, family-size probe failed=0, self-loop=0]"):
 
 ```
-[artra] donor 端点约定=donor_itself 权重口径=support_over_declared_samples 分母=24
-端点命中率=100.0% | 文件=1 块=1 转移=13 保留=0 丢弃[标签不匹配=0, 支持度=13,
-家族规模=0, 家族规模探测失败=0, 自环=0]
+[artra] donor 端点约定=donor_itself 权重口径=event_count_in_printed_solution
+分母=不可确立 声明解数=24 打印解数=1 互反减法=未执行 端点命中率=100.0% |
+文件=1 块=1 转移=13 保留=13 丢弃[标签不匹配=0, 支持度=0, 家族规模=0,
+家族规模探测失败=0, 自环=0]
 ```
 
 Three hard rules:

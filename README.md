@@ -15,8 +15,9 @@
 (fixed seed, fixed Python version, fixed parser), it provides a modern CLI/Python API, a
 pluggable adapter framework for **5 upstream tools** (ALE / RANGER-DTLx / ecceTERA / ARTra /
 AleRax), robustness/sensitivity summaries plus an optional MCMC sampler (preliminary), an
-interactive HTML report, and complete packaging and workflow integration
-(Docker/Singularity, Snakemake/Nextflow).
+interactive HTML report, and packaging and workflow definitions
+(Docker/Singularity, Snakemake/Nextflow) that are checked statically here but not executed
+end to end in the evaluated revision.
 
 > **Documentation navigation**: the full bilingual manual — installation / usage /
 > input-output / Python API / upstream integration / workflows & deployment / advanced
@@ -48,8 +49,11 @@ controlled conditions (fixed seed, fixed Python version, fixed parser):
 2. **Reproducibility**: **the default path (`--local-search 0`) is byte-for-byte reproducible
    under a fixed `--seed`**. With `--ls > 0` the stop condition is **wall-clock time**, so the
    iteration count follows machine load and the same seed is **not guaranteed to reproduce
-   across machines** (the program appends a WARNING to stdout saying exactly this); for
-   determinism also set `--local-search-max-iters`. In addition the greedy heuristic depends on
+   across machines** (the program appends a WARNING to stdout saying exactly this). For
+   determinism use `--local-search-stop iterations --local-search-max-iters N` (pure iteration
+   mode: the wall clock is not consulted); `local_search_deterministic` is then decided by the
+   recorded `local_search_stop_reason`, not by the mere presence of a cap. In addition the greedy
+   heuristic depends on
    `edge` dict insertion order **when weights tie**, so "reproducible" is always qualified as
    "fixed seed + same parser + same Python version".
 3. **Two different kinds of evidence** (do not conflate them):
@@ -57,7 +61,7 @@ controlled conditions (fixed seed, fixed Python version, fixed parser):
      **self-produced deterministic output snapshots of this port at `seed=42`**. Their role is
      **regression prevention** — the same code must produce the same snapshot. They are **not**
      original MaxTiC output and they do **not** prove cross-implementation equivalence;
-   - **the actual cross-implementation gate** is `tests/test_reference_equivalence.py`: an
+   - **the actual cross-implementation check** is `tests/test_reference_equivalence.py`: an
      **independently implemented** Python 3 reference implementation following the control flow and
      formulas of the original `MaxTiC.py` (sharing no code with the tested
      `ReachabilityMatrix` / `EdgeBuilder` / `order_from_graph` / `mix` / `opt` / `value` /
@@ -86,10 +90,11 @@ pip install MaxTiC-Next            # basic install (core functionality, standard
 pip install "MaxTiC-Next[report]"  # full install (adds jinja2/plotly for the interactive HTML report)
 ```
 
-> **Revision note (v0.2.1).** PyPI serves 0.1.1, 0.2.0 and 0.2.1. Install the evaluated revision
-> with `pip install MaxTiC-Next==0.2.1`; the source archive (`Additional file 6.zip`) is also
-> supplied with the manuscript, and v0.2.1 is archived on Zenodo (version DOI
-> 10.5281/zenodo.24133728).
+> **Revision note.** PyPI serves 0.1.1, 0.2.0 and 0.2.1. The revision evaluated in the
+> accompanying paper is `v0.2.1-review-2026-12`, based on the 0.2.1 release; it is not a
+> separate PyPI release, and `maxtic-next --version` prints that label. Its exact file-level
+> identity is recorded in `SOURCE_MANIFEST.json`. The 0.2.1 release is archived on Zenodo
+> (version DOI 10.5281/zenodo.24133728).
 
 From a source checkout (development):
 
@@ -150,7 +155,11 @@ maxtic-next examples/minitree.tree examples/Cyano_CUTConstraints.tsv --seed 42
 | `constraints` | One or more constraint files (space `donor receptor [weight] [distance]` or comma `family,donor,receptor,[weight],[distance]`); likewise transparent about `.gz` / archives, and official upstream `.tgz` example bundles can be fed whole | required |
 | `--seed` | Random seed (drives `mix` tie-breaking and the local search) | `42` |
 | `--local-search` / `--ls` | Local-search **wall-clock budget** in seconds, 0 = off | `0` |
-| `--local-search-max-iters` | Local-search iteration cap (0 = bounded by time only); set positive for cross-machine determinism | `0` |
+| `--local-search-max-iters` | Local-search iteration cap (0 = bounded by time only); cross-machine determinism requires it together with `--local-search-stop iterations` | `0` |
+| `--local-search-stop` | Local-search stop policy: `time_or_iterations` (default), `iterations` (pure iteration mode), `time` | `time_or_iterations` |
+| `--allow-unrecognized-inputs` | With `--from-auto`, explicitly skip unrecognised files (otherwise the run fails and lists every path) | off |
+| `--allow-incompatible-merge` | Explicitly allow merging across different donor endpoint levels / weight conventions (otherwise refused) | off |
+| `--[no-]reciprocal-subtraction` | Override the per-tool reciprocal-subtraction default (only ALE enables it by default) | per tool |
 | `--temperature` / `--t` | Metropolis temperature | `0.001` |
 | `--random-type` / `--r` | Randomization type; only 0/1/2 accepted | `0` |
 | `--min-transfer-distance` / `--d` | Minimum transfer distance threshold (filters on the phylogenetic distance column) | `0` |
@@ -306,7 +315,7 @@ Inherits the original **CeCILL 2.1**, retaining author credit to Eric Tannier an
 ## Current capabilities
 
 - **Core rewrite**: faithful port of the ranking algorithm (greedy / mixing / local search), with
-  the convention defects fixed and a differential test as the gate.
+  the convention defects fixed and a differential test as the reference check.
 - **Interfaces**: the `maxtic-next` command line and the `maxtic_next` Python API (the desktop
   front end is the separate [`MaxTiC-Next-Studio`](https://github.com/ZengZichao/MaxTiC-Next-Studio) repository, built on the same API).
 - **Upstream adapters**: ALE / RANGER-DTLx / ecceTERA / ARTra / AleRax via plugin registry +
@@ -341,8 +350,8 @@ Inherits the original **CeCILL 2.1**, retaining author credit to Eric Tannier an
   `--no-incremental` keeps the original full-recompute convention as an escape hatch.
 - **Faster default path** (no change to summation order): prefix membership tests in the `mix`
   dynamic program use incrementally maintained sets instead of list slices. The end-to-end
-  deterministic path at n=3199, |E|=12796 is **25.461 s CPU** on the review host (Additional file 2
-  `scaling_large.csv`; n=1000/|E|=6000: 2.506 s); absolute timings remain host-dependent. The
+  deterministic path at n=3199, |E|=12796 is **25.461 s CPU** on the benchmark host (`scaling_large.csv` in the benchmark data;
+  n=1000/|E|=6000: 2.506 s); absolute timings remain host-dependent. The
   input is a deterministic synthetic tree, not a real biological dataset.
 - **Optional switches**: `--checkpoint` (resumption covering the `--local-search` stage only), and
   ALE's `--ale-cache-dir` (per-family cache for the parsing stage).
@@ -357,14 +366,15 @@ Inherits the original **CeCILL 2.1**, retaining author credit to Eric Tannier an
   caching of the `PathCache` kind into the hot path is worth it at all.
 - Broader real-sample coverage of upstream tools; containerized cross-version equivalence
   verification (Python 2 original vs this version) in CI — currently the independent
-  reference implementation in `tests/test_reference_equivalence.py` serves as that gate.
+  reference implementation in `tests/test_reference_equivalence.py` serves as that reference check.
 - Convergence diagnostics and adaptive temperature for MCMC (until those pass, `--mcmc` keeps its
   "preliminary" convention).
 
 ## Known limitations
 
-- **`--ls > 0` is not reproducible across machines** (unless `--local-search-max-iters` is also
-  set): its stop condition is wall-clock time.
+- **`--ls > 0` is not reproducible across machines by itself**: its default stop policy is
+  wall-clock time. Use `--local-search-stop iterations --local-search-max-iters N` for a pure
+  iteration run; the result metadata records the actual stop reason.
 - **`--checkpoint` covers only the local-search stage**: checkpointing applies to the Metropolis
   search driven by `--local-search`; the ALE parsing stage has its own per-gene-family file-level
   cache (resumable) and is not subject to this limitation.

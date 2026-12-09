@@ -75,13 +75,15 @@ parallelism / cache, to avoid polluting the shared cache keys.)
 
 ## 4. Support / Weight / Distance / Error Handling
 
-Same as RANGER-DTLx: per-block counting → reciprocal subtraction →
-`support = count / denominator` (denominator = the number of samples, i.e. the tool's
-declared value; when none is declared, the block count may serve as the denominator only
-if there is **more than one block** and all blocks share an identical leaf set — a
-single-block report never qualifies; ecceTERA does not check the leaf set, see
-[eccetera.en.md](eccetera.en.md) §2)
-→ keep `> min_support`;
+Same as RANGER-DTLx: per-block counting; **no reciprocal subtraction by default**
+(an ARTra report may list the same transfer in both directions across optimal solutions,
+and subtracting would change the evidence; pass `reciprocal_subtraction=True` /
+`--reciprocal-subtraction` to enable it). A support exists only when the number of printed
+solutions equals the declared `Total number of optimal solutions`, the declared value is
+unique, and all solution leaf sets agree (`support_over_printed_solutions`). The typical
+ARTra output prints one representative solution while declaring N optimal solutions; the
+weight is then the **event count inside the printed solution**
+(`event_count_in_printed_solution`) and `min_support` removes no event with count > 0.
 `distance = distance_from(receptor, donor)` (**self-loop exception**: when
 `donor == receptor`, `distance = None` is written and the constraint is not removed by
 `--min-transfer-distance`); invalid endpoints / families that are too small are dropped

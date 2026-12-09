@@ -41,18 +41,18 @@ ecceTERA 的结构化调和输出为 **recPhyloXML** 标准（Duchemin et al. 20
 - 对含 `transferBack destinationSpecies="R"` 的子 clade，其**父** clade 的 branchingOut
   `speciesLocation="D"` 即供体 → 产出约束 `(D, R)`；
 - 每个 `<recGeneTree>` 视为一个调和块；`<leaf geneName>` 计家族规模。
-- **支持度分母裁定**（`_parse_core`，三级）：① 文件里工具**自己声明**的场景数
-  （`Total number of optimal solutions: N`，出现多个时取**最大值**）→
-  `support_over_declared_samples`；② 无声明值时，**只要块数 > 0 就用块数**作分母
-  （`support_over_replicate_blocks`），同时告警“若 ecceTERA 实际枚举了更多最优调和，本次
-  支持度会被高估”——⚠️ 与 RANGER-DTLx / ARTra 不同，这里**不校验各块叶子集合是否一致**；
-  ③ 一个 `<recGeneTree>` 都没解析到（块数 = 0）时才退化为 `integer_count`（**整数计数**），
-  此时 `min_support` 不具 [0,1] 支持度语义。
+- **支持度裁定**（`_parse_core`）：① 声明的 `Total number of optimal solutions: N` 唯一，
+  且实际解析到的 `<recGeneTree>` 块数 == N、各块叶子集合一致 →
+  `support_over_printed_solutions`（`count / N` 才是观测频率）；② 声明了 N 但只解析到更少
+  块 → 权重是**打印解内的事件计数**（`event_count_in_printed_solution`），
+  `min_support` 不删除任何计数 > 0 的事件；③ 无声明值、块数 > 1 且叶子集合一致 →
+  `support_over_replicate_blocks`；④ 其余情形为 `integer_count`（**整数计数**）。
+  与 RANGER-DTLx / ARTra 一样，**不把“声明的解空间大小”当作样本数**。
 
 ## 3. 支持度 / 权重 / 距离
 
-同 RANGER-DTLx：块内计数 → 互反减法 → `support = count / denominator`（分母 = 采样数，即工具
-声明值，无声明值时为块数；三级裁定见 §2）→ `> min_support`；
+同 RANGER-DTLx：块内计数；**默认不做互反减法**（显式 `reciprocal_subtraction=True` 才执行）；
+支持度裁定见 §2，计数口径下 `min_support` 不删除事件；
 供体端点取 `branchingOut speciesLocation` 的**供体本身**（`donor_itself`），与 ALE 的
 `parent_of_donor` 相差一个物种层级。
 `distance = distance_from(receptor, donor)`；**自环 `donor == receptor` 例外**：写

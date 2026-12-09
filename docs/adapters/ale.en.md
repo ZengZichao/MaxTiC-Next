@@ -9,7 +9,7 @@
   `constraints_from_reconciliations.py` shipped with the original MaxTiC (Python 2),
   including the fact that **rec constraints are produced only by nodes carrying a `T@`
   annotation** (in the original, the "2/ calculer la contrainte selon les reconciliations"
-  block sits inside the `if e[:2]=="T@"` gate and executes once per T@ event).
+  block sits inside the `if e[:2]=="T@"` conditional branch and executes once per T@ event).
 
 ## 1. Real Output Format
 
@@ -52,7 +52,7 @@ denominator** (support = count / N).
   `constraints_from_transfers` file written by
   `maxtic/constraints_from_reconciliations.py` — hence this package sets the default to `trf`.
 - **Reconciliation events (rec)**: applied only to **nodes whose annotation contains a
-  `T@` event** (matching the original gate); the receptor is the node's own mapped species
+  `T@` event** (matching the original conditional branch); the receptor is the node's own mapped species
   (or, via child-direction matching plus recursive collection with `receptor_search`; a
   `D@` node recursively merges the receptors of both subtrees), and the donor is the
   result of walking up with `donnor_search`. Pure speciation/duplication nodes produce no
@@ -85,13 +85,17 @@ denominator** (support = count / N).
   transfer event **differ by one species level** under the two conventions; therefore
   when `--from-auto` encounters mixed input, each group is resolved with its own adapter
   and a warning "endpoint levels and weight conventions are not commensurable" is
-  issued (the program emits this warning in Chinese; quoted here is its translation),
-  instead of adding both directly onto the same edge.
+  issued (the program emits this warning in Chinese; quoted here is its translation).
+  If the two groups differ in donor endpoint level or weight convention, the merge is
+  **rejected by default** (`IncompatibleMergeError`); only an explicit
+  `--allow-incompatible-merge` continues and records the conflict in diagnostics.
 
 ## 3. Support / Weight / Distance
 
 - Within a single family, counts are aggregated per edge key and **reciprocal
-  subtraction** removes symmetric noise;
+  subtraction** removes symmetric noise — this is the ALE path's inheritance from the
+  original `constraints_from_reconciliations.py`; the other four adapters do **not**
+  subtract by default, and `--no-reciprocal-subtraction` turns it off here too;
 - **Three-level denominator degradation** (`_merge_payload`): (1) the `<N> reconciled`
   sample count declared in the file header
   (`weight_semantics = support_over_declared_samples`); (2) without a declared value, the

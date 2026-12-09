@@ -34,21 +34,45 @@ CONVENTION_PARENT_OF_DONOR = "parent_of_donor"
 CONVENTION_DONOR_ITSELF = "donor_itself"
 
 # ----------------------------------------------------------------------
-# 权重口径（块数不是采样分母）
+# 权重口径（"声明的最优解总数"不是观测样本数）
 # ----------------------------------------------------------------------
-#: ``count / 工具自己声明的样本数``（ALE 的 ``N reconciled``、
-#: RANGER-DTLx / ARTra 的 ``Total number of optimal solutions: N``）
-WEIGHT_DECLARED_SUPPORT = "support_over_declared_samples"
-#: ``count / 调和块数``：仅当各块叶子集合一致（确为同一家族的重复调和）时才成立
-WEIGHT_BLOCK_SUPPORT = "support_over_replicate_blocks"
+#: ``count / 报告逐方案打印出来的最优解总数``：**仅当上游把全部最优解都打印出来**
+#: （打印的调和方案数 == 自己声明的 ``Total number of optimal solutions``，且各方案
+#: 属于同一基因家族）时才成立。此时分母是"实际观测到的独立最优解数"。
+WEIGHT_SUPPORT_OVER_SOLUTIONS = "support_over_printed_solutions"
+#: ``count / 调和块数``：仅当各块叶子集合一致（确为同一家族的独立重复运行）时才成立
+WEIGHT_REPLICATE_BLOCK_SUPPORT = "support_over_replicate_blocks"
+#: 只打印了**一个代表解**、却声明存在 N 个最优解：权重是**该打印解内的事件计数**，
+#: 不是支持度（其余 N-1 个最优解未被观测，不能假定其不含该事件）。
+WEIGHT_REPRESENTATIVE_COUNT = "event_count_in_printed_solution"
 #: 分母不可确立：权重为**整数计数**，不是 [0,1] 支持度
 WEIGHT_INTEGER_COUNT = "integer_count"
 #: AleRax：上游已按后验样本预聚合的频率/期望计数，本适配器不再归一化
 WEIGHT_POSTERIOR_FREQUENCY = "posterior_frequency"
 
+#: 旧标识符（v0.2.1 及以前）。它把"工具声明的样本数/最优解数"直接当分母，
+#: 对"声明 24、只打印 1"这类报告会产生伪精确的 ``1/24``。保留名称仅为兼容
+#: 已发布 API，语义已改为 ``count / 声明样本数``（ALE 的 ``N reconciled`` 是真实
+#: 采样次数，仍适用）；调和报告路径一律改用上面两个新口径。
+WEIGHT_DECLARED_SUPPORT = "support_over_declared_samples"
+#: 旧标识符（v0.2.1 及以前）：块数作分母。语义等同于 ``WEIGHT_REPLICATE_BLOCK_SUPPORT``。
+WEIGHT_BLOCK_SUPPORT = "support_over_replicate_blocks"
+
+#: 各上游工具的互反减法默认值。只有 ALE 路径继承原版 MaxTiC 的
+#: ``constraints_from_reconciliations.py`` 口径；其余四个工具保留上游给出的
+#: 原始计数/频率，**默认不做互反抵消**（同一事件在不同最优解/后验样本中的
+#: 出现本来就可以是双向的，相减会改变进入目标函数的证据）。
+RECIPROCAL_SUBTRACTION_DEFAULTS = {
+    "ale": True,
+    "ranger": False,
+    "artra": False,
+    "eccetera": False,
+    "alerax": False,
+}
+
 #: 适配器文件级缓存键的版本号（键必须含物种树**拓扑**指纹）。
 #: 任何使缓存载荷语义改变的改动都要递增此值，使旧条目永不被读到。
-CACHE_KEY_VERSION = 2
+CACHE_KEY_VERSION = 3
 
 #: 端点命中率低于该比例即告警；命中率为 0 时直接报错。
 #: 数值本身定义在 ``config.DEFAULT_MIN_ENDPOINT_HIT_RATE``（CLI / API / 适配器共用
@@ -70,6 +94,14 @@ _INT_KEYS = (
     "self_loop_transfers",
     "malformed_lines",
     "families_skipped",
+    # 支持度可分解性：
+    # 声明的最优解总数、实际打印的调和方案数、独立样本数、事件出现次数。
+    "n_declared_optimal_solutions",
+    "n_printed_reconciliation_blocks",
+    "n_independent_samples",
+    "n_event_occurrences",
+    # 互反减法的可审计计数。
+    "n_reciprocal_edges_cancelled",
 )
 _LIST_KEYS = (
     "declared_sample_counts",
@@ -91,8 +123,16 @@ def new_diagnostics(
         "sample_denominator": None,
         "family_size_probe_ok": None,  # None=未知, True/False=探测结论
         "endpoint_hit_rate": None,
+        # 支持度是否真的可分解为"观测到该事件的独立样本数 / 独立样本总数"。
+        # None=尚未评估；False 时权重一律是整数计数，min_support 不得当作 [0,1]
+        # 阈值使用。
+        "support_established": None,
+        "support_basis": "未评估",
+        # 互反减法是否执行（按工具分别论证，见 RECIPROCAL_SUBTRACTION_DEFAULTS）
+        "reciprocal_subtraction_applied": False,
+        "reciprocal_weight_removed": 0.0,
         "min_support_is_fractional": weight_semantics
-        in (WEIGHT_DECLARED_SUPPORT, WEIGHT_BLOCK_SUPPORT),
+        in (WEIGHT_SUPPORT_OVER_SOLUTIONS, WEIGHT_REPLICATE_BLOCK_SUPPORT),
     }
     for k in _INT_KEYS:
         diag[k] = 0
@@ -119,6 +159,14 @@ def merge_diagnostics(dst: Dict, src: Optional[Dict]) -> Dict:
                     cur.append(item)
         elif k == "sample_denominator":
             continue
+        elif k == "support_established":
+            # None = 尚未评估；单个文件不可确立 ⇒ 整批不可确立（保守方向）
+            cur = dst.get(k)
+            dst[k] = bool(v) if cur is None else (bool(cur) and bool(v))
+        elif k == "reciprocal_weight_removed":
+            dst[k] = float(dst.get(k) or 0.0) + float(v or 0.0)
+        elif k == "reciprocal_subtraction_applied":
+            dst[k] = bool(dst.get(k)) or bool(v)
         elif v is None:
             continue
         else:
@@ -129,14 +177,35 @@ def merge_diagnostics(dst: Dict, src: Optional[Dict]) -> Dict:
     return dst
 
 
-def reciprocal_subtract(counts: Dict) -> None:
-    """互反减法（各适配器共用，原地修改）：若互反对权重更小，从较大者减去较小者。
+def reciprocal_subtraction_default(tool: str) -> bool:
+    """返回工具是否**默认**执行互反减法（见 ``RECIPROCAL_SUBTRACTION_DEFAULTS``）。"""
+    return bool(RECIPROCAL_SUBTRACTION_DEFAULTS.get(tool, False))
 
-    等价原版 ``constraints_from_reconciliations.py`` 的减法。**例外**：
-    ``"X,X"`` 这种"自互反"键（供体 = 受体的自环事件）不参与减法——
+
+def resolve_reciprocal_subtraction(tool: str, setting: Optional[bool]) -> bool:
+    """把用户设置（``None`` = 用该工具默认值）解析为布尔开关。"""
+    if setting is None:
+        return reciprocal_subtraction_default(tool)
+    return bool(setting)
+
+
+def reciprocal_subtract(counts: Dict, audit: Optional[Dict] = None) -> None:
+    """互反减法（原地修改）：若互反对权重更小，从较大者减去较小者。
+
+    这只是 ALE 路径继承自原版 ``constraints_from_reconciliations.py`` 的
+    **噪声削减约定**，不是所有工具都成立的统计操作。是否调用由适配器按工具决定
+    （见 ``RECIPROCAL_SUBTRACTION_DEFAULTS``），并写入诊断。
+
+    **例外**：``"X,X"`` 这种"自互反"键（供体 = 受体的自环事件）不参与减法——
     原版会把 ``counts["X,X"] -= counts["X,X"]`` 归零，使"供体=受体谱系"这一类
     事件从统计里静默消失；此处保留它，并由各适配器的 ``self_loop_transfers``
     计数上报（下游是否按"to itself"处理与原版一致）。
+
+    Args:
+        counts: ``"donor,receptor" -> 权重`` 字典（原地修改）。
+        audit: 可选审计字典；会累加 ``n_edges`` / ``weight_removed`` 并记录
+            ``records``（每条被扣除的边对、原权重、扣除量、剩余量），
+            使转换前后的约束表可复核。
     """
     for k in list(counts.keys()):
         if k not in counts:
@@ -147,8 +216,47 @@ def reciprocal_subtract(counts: Dict) -> None:
 
         opp = second + "," + first
         if opp in counts and counts[opp] <= counts[k]:
+            before = counts[k]
+            removed = counts[opp]
             counts[k] = counts[k] - counts[opp]
             counts[opp] = counts[opp] * 0
+            if audit is not None:
+                audit["n_edges"] = int(audit.get("n_edges", 0)) + 1
+                audit["weight_removed"] = float(audit.get("weight_removed", 0.0)) + float(
+                    removed
+                )
+                audit.setdefault("records", []).append(
+                    {
+                        "edge": k,
+                        "opposite": opp,
+                        "weight_before": before,
+                        "weight_removed": removed,
+                        "weight_after": counts[k],
+                    }
+                )
+
+
+def apply_reciprocal_subtraction(counts: Dict, enabled: bool, stats: Dict) -> None:
+    """按工具设置执行（或不执行）互反减法，并把结果写进诊断。
+
+    ``enabled`` 由 :func:`resolve_reciprocal_subtraction` 解析；诊断中同时记录
+    是否执行、被抵消的边数与扣除的权重，并保留逐条审计记录，使"转换前后约束表"
+    可复核。未执行时只记 ``False``，不改动上游给出的权重。
+    """
+    if not enabled:
+        stats["reciprocal_subtraction_applied"] = False
+        return
+    audit: Dict = {}
+    reciprocal_subtract(counts, audit)
+    stats["reciprocal_subtraction_applied"] = True
+    stats["n_reciprocal_edges_cancelled"] = int(
+        stats.get("n_reciprocal_edges_cancelled") or 0
+    ) + int(audit.get("n_edges") or 0)
+    stats["reciprocal_weight_removed"] = float(
+        stats.get("reciprocal_weight_removed") or 0.0
+    ) + float(audit.get("weight_removed") or 0.0)
+    if audit.get("records"):
+        stats.setdefault("reciprocal_audit", []).extend(audit["records"])
 
 
 def endpoint_hit_rate(diag: Dict) -> Optional[float]:
@@ -159,33 +267,52 @@ def endpoint_hit_rate(diag: Dict) -> Optional[float]:
     return float(diag.get("transfers_resolved", 0)) / float(seen)
 
 
+def support_is_fractional(diag: Dict) -> bool:
+    """本批次权重是否是"观测到事件的样本数 / 独立样本总数"意义上的 [0,1] 支持度。
+
+    只有两类口径成立：``support_over_printed_solutions``（全部最优解都被打印并
+    逐方案计数）与 ``support_over_replicate_blocks``（同一家族的独立重复运行）。
+    ``event_count_in_printed_solution`` / ``integer_count`` 是计数，不是支持度；
+    ``posterior_frequency`` 是后验频率——它已由上游按后验样本归一化，**不需要**
+    也不允许再除任何分母。
+    """
+    semantics = diag.get("weight_semantics")
+    if semantics not in (WEIGHT_SUPPORT_OVER_SOLUTIONS, WEIGHT_REPLICATE_BLOCK_SUPPORT):
+        return False
+    return bool(diag.get("support_established")) and bool(diag.get("sample_denominator"))
+
+
 def weight_and_support(diag: Dict, count: float) -> tuple:
     """按本批次权重口径，把一个事件计数换算成 ``(weight, support)``。
 
-    * 口径为支持度且分母可确立：``weight = support = count / denominator``（[0,1]）；
-    * 口径为整数计数 / 后验频率：``weight = support = count``
+    * 支持度口径且分母可确立：``weight = support = count / denominator``（[0,1]）；
+    * 代表解计数 / 整数计数 / 后验频率：``weight = support = count``
       （分母不可确立时**不假装**自己是 [0,1] 支持度）。
     """
-    denom = diag.get("sample_denominator")
-    if diag.get("weight_semantics") in (WEIGHT_DECLARED_SUPPORT, WEIGHT_BLOCK_SUPPORT) and denom:
-        value = float(count) / float(denom)
+    if support_is_fractional(diag):
+        denom = float(diag["sample_denominator"])
+        value = float(count) / denom
         return value, value
     return float(count), float(count)
 
 
 def passes_support(diag: Dict, weight: float, count: float, min_support: float) -> bool:
-    """阈值判定：一律按 ``weight > min_support`` 比较，但**口径随权重语义而变**。
+    """阈值判定，但**口径随权重语义而变**。
 
-    * 支持度口径（``support_over_declared_samples`` /
+    * 支持度口径（``support_over_printed_solutions`` /
       ``support_over_replicate_blocks``）：``weight`` 是 [0,1] 支持度，阈值有意义；
-    * AleRax 的 ``posterior_frequency``：``weight`` 是后验频率，阈值在同一量纲上比较；
-    * ``integer_count``（分母不可确立）：``weight`` 是**整数计数**，此时阈值不再是
-      [0,1] 支持度（默认 0.05 于是退化为"至少出现一次"）——因此这里把
-      ``min_support_is_fractional`` 置为 ``False``，并由 ``finalize`` 打印警告，
-      使"阈值成为空操作"这件事**说出来**而不是静默。
+    * AleRax 的 ``posterior_frequency``：``weight`` 是后验频率，阈值仍可比较；
+    * ``event_count_in_printed_solution`` / ``integer_count``：``weight`` 是**计数**，
+      阈值不具 [0,1] 语义。此时**一律保留计数 > 0 的事件**，绝不因为默认的 0.05
+      把真实转移静默删掉；同时把 ``min_support_is_fractional`` 置为 ``False``，
+      由 ``finalize`` 打印警告，使"阈值成为空操作"这件事**说出来**而不是静默。
     """
-    if diag.get("weight_semantics") == WEIGHT_INTEGER_COUNT:
+    if diag.get("weight_semantics") == WEIGHT_POSTERIOR_FREQUENCY:
+        # 后验频率本身就是 [0,1] 量纲：阈值可比较，且不涉及计数分母
+        return weight > min_support
+    if not support_is_fractional(diag):
         diag["min_support_is_fractional"] = False
+        return float(count) > 0.0
     return weight > min_support
 
 
@@ -204,10 +331,22 @@ def summary_line(diag: Dict) -> str:
     denom = diag.get("sample_denominator")
     hit = diag.get("endpoint_hit_rate")
     hit_s = "" if hit is None else f" 端点命中率={hit * 100.0:.1f}%"
+    declared = int(diag.get("n_declared_optimal_solutions") or 0)
+    printed = int(diag.get("n_printed_reconciliation_blocks") or 0)
+    support_s = ""
+    if declared or printed:
+        support_s = f" 声明解数={declared} 打印解数={printed}"
+    recip = ""
+    if diag.get("reciprocal_subtraction_applied"):
+        removed = float(diag.get("reciprocal_weight_removed") or 0.0)
+        recip = f" 互反减法=已执行(扣除 {removed:g})"
+    else:
+        recip = " 互反减法=未执行"
     return (
         f"[{diag.get('tool', 'adapter')}] donor 端点约定={diag.get('donor_endpoint_convention')}"
         f" 权重口径={diag.get('weight_semantics')}"
         f" 分母={'不可确立' if denom in (None, 0) else denom}"
+        f"{support_s}{recip}"
         f"{hit_s}"
         f" | 文件={diag.get('files_seen', 0)} 块={diag.get('blocks_seen', 0)}"
         f" 转移={diag.get('transfers_seen', 0)}"
@@ -445,6 +584,19 @@ def finalize_adapter_diagnostics(
         diag["warnings"].append(
             f"本批输入含多种权重口径 {sorted(map(str, semantics))}，聚合后的权重不可通约。"
         )
+    # 支持度是否整批可确立：任一文件不可确立即整批不可确立
+    established = [st.get("support_established") for st in per_file if st.get("support_established") is not None]
+    if established:
+        diag["support_established"] = all(bool(x) for x in established)
+        if not diag["support_established"]:
+            diag["warnings"].append(
+                "本批输入中有报告只给出**一个代表解**（或未声明样本数），"
+                "无法把权重解释为“观测到该事件的独立样本数 / 独立样本总数”；"
+                "权重按事件计数输出，min_support 不具 [0,1] 支持度语义。"
+            )
+    diag["support_basis"] = "; ".join(
+        sorted({str(st.get("support_basis")) for st in per_file if st.get("support_basis")})
+    ) or str(diag.get("support_basis") or "")
     if per_file:
         diag["family_size_probe_ok"] = all(bool(st.get("family_size_probe_ok")) for st in per_file)
     diag["tool"] = tool
@@ -462,18 +614,17 @@ def finalize_adapter_diagnostics(
             "上游输出中未看到任何转移事件（0 次）：空约束集是字面结果，"
             "但请确认输入确为该工具的完整输出文件。"
         )
-    if str(diag.get("weight_semantics")) == WEIGHT_INTEGER_COUNT and not any(
-        "整数计数" in str(w) for w in diag.get("warnings", [])
-    ):
+    if diag.get("weight_semantics") in (
+        WEIGHT_INTEGER_COUNT,
+        WEIGHT_REPRESENTATIVE_COUNT,
+    ) and not any("整数计数" in str(w) or "事件计数" in str(w) for w in diag.get("warnings", [])):
         diag["warnings"].append(
-            "权重为**整数计数**口径（采样分母不可确立）："
-            "--min-support / 支持度阈值本次不具 [0,1] 语义。"
+            "权重为**事件计数**口径（支持度分母不可确立）："
+            "--min-support / 支持度阈值本次不具 [0,1] 语义；"
+            "min_support 不会删除任何计数 > 0 的事件。"
         )
-    # 阈值语义以**最终**口径为准（逐文件诊断在合并过程中可能被 integer_count 改写）
-    diag["min_support_is_fractional"] = diag.get("weight_semantics") in (
-        WEIGHT_DECLARED_SUPPORT,
-        WEIGHT_BLOCK_SUPPORT,
-    ) and bool(diag.get("sample_denominator"))
+    # 阈值语义以**最终**口径为准（逐文件诊断在合并过程中可能被改写）
+    diag["min_support_is_fractional"] = support_is_fractional(diag)
     for msg in list(diag.get("warnings", [])):
         if not quiet:
             warn(msg, tool)
@@ -489,8 +640,12 @@ __all__ = [
     "CONVENTION_DONOR_ITSELF",
     "WEIGHT_DECLARED_SUPPORT",
     "WEIGHT_BLOCK_SUPPORT",
+    "WEIGHT_SUPPORT_OVER_SOLUTIONS",
+    "WEIGHT_REPLICATE_BLOCK_SUPPORT",
+    "WEIGHT_REPRESENTATIVE_COUNT",
     "WEIGHT_INTEGER_COUNT",
     "WEIGHT_POSTERIOR_FREQUENCY",
+    "RECIPROCAL_SUBTRACTION_DEFAULTS",
     "CACHE_KEY_VERSION",
     "DEFAULT_MIN_ENDPOINT_HIT_RATE",
     "new_diagnostics",
@@ -498,6 +653,9 @@ __all__ = [
     "endpoint_hit_rate",
     "weight_and_support",
     "passes_support",
+    "support_is_fractional",
+    "reciprocal_subtraction_default",
+    "resolve_reciprocal_subtraction",
     "reciprocal_subtract",
     "warn",
     "error_notice",

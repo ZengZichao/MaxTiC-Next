@@ -1,4 +1,4 @@
-"""参考实现差分测试：唯一能**证伪**"与原版等价"宣称的自动化门禁。
+"""参考实现差分测试：唯一能**证伪**"与原版等价"宣称的自动化检查。
 
 背景
 ----
@@ -536,7 +536,7 @@ def test_documented_deviation_m2_partial_order_sentinel(tmp_path):
     )
     with open(got.partial_order_file, encoding="utf-8") as fh:
         partial = fh.read()
-    assert "200000.0" in partial, "高权重信息性约束被魔法数 100000 截断（M2 回归）"
+    assert "200000.0" in partial, "高权重信息性约束被魔法数 100000 截断"
     assert any("200000.0" in line for line in got.informative_lines)
     # 原版口径（< 100000）会丢掉该边 —— 显式断言这一偏离存在且被记录
     ref = _ref_pipeline(TREE_PATH, str(cons), seed=42)
@@ -564,7 +564,7 @@ def test_documented_deviation_m5_threshold_denominator(tmp_path):
     assert got.total_weight == ref["total_weight"] - got.removed_by_threshold_weight
 
 
-def test_m3_zero_weight_edge_absent_from_informative_file(tmp_path):
+def test_zero_weight_edge_absent_from_informative_file(tmp_path):
     """：0 权重约束不得写入 informative 产物（与原版顺序一致）。"""
     cons = tmp_path / "zero.tsv"
     cons.write_text("61 67 0.0\n62 45 2.0\n", encoding="utf-8")

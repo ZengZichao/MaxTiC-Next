@@ -45,6 +45,8 @@ from maxtic_next.constraints.adapters._diagnostics import (
     new_diagnostics,
     passes_support,
     reciprocal_subtract,
+    resolve_reciprocal_subtraction,
+    apply_reciprocal_subtraction,
     weight_and_support,
 )
 from maxtic_next.constraints.adapters._species import (
@@ -207,6 +209,7 @@ class AleRaxAdapter:
         cache_dir: Optional[str] = None,
         min_endpoint_hit_rate: float = DEFAULT_MIN_ENDPOINT_HIT_RATE,
         quiet: bool = False,
+        reciprocal_subtraction: Optional[bool] = None,
     ) -> None:
         """初始化适配器。
 
@@ -216,6 +219,11 @@ class AleRaxAdapter:
             cache_dir: 接口一致性占位（AleRax 单文件解析极快，暂不缓存）。
             min_endpoint_hit_rate: 端点命中率低于该值告警（默认 0.5）；命中率为 0
                 抛 ``LabelMismatchError`` 而不是静默产出空约束集。
+            reciprocal_subtraction: 是否对互反转移做减法。``None``（默认）
+                按工具取值：AleRax **不**做（保留上游给出的计数/频率；同一
+                转移在不同最优解或后验样本中双向出现是常态），只有 ALE 路径
+                沿用原版 ``constraints_from_reconciliations.py`` 的约定。
+                诊断记录实际取值与扣除权重，便于审计。
             quiet: 不打印 stderr 摘要。
         """
         self.min_support = min_support
@@ -223,11 +231,14 @@ class AleRaxAdapter:
         self.cache_dir = cache_dir
         self.min_endpoint_hit_rate = min_endpoint_hit_rate
         self.quiet = quiet
+        self.reciprocal_subtraction = resolve_reciprocal_subtraction(
+            "alerax", reciprocal_subtraction
+        )
 
     @staticmethod
-    def _reciprocal_subtract(counts: Dict[str, float]) -> None:
+    def _reciprocal_subtract(counts: Dict[str, float], audit: Optional[Dict] = None) -> None:
         """互反减法（浮点版，委托共用实现；自环 ``"X,X"`` 不自我抵消，见 _diagnostics）。"""
-        reciprocal_subtract(counts)
+        reciprocal_subtract(counts, audit)
 
     def _merge_payload(
         self,
@@ -244,7 +255,7 @@ class AleRaxAdapter:
             stats["transfers_resolved"] = len(transfers)
             stats["transfers_seen"] = len(transfers)
         cset.diagnostics.setdefault("files", []).append(stats)
-        self._reciprocal_subtract(transfers)
+        apply_reciprocal_subtraction(transfers, self.reciprocal_subtraction, stats)
         for key, freq in transfers.items():
             if freq <= 0.0:
                 stats["dropped_by_support"] += 1
@@ -371,6 +382,7 @@ def convert_from_alerax(
     parallel: str = "process",
     min_endpoint_hit_rate: float = DEFAULT_MIN_ENDPOINT_HIT_RATE,
     quiet: bool = False,
+    reciprocal_subtraction: Optional[bool] = None,
 ) -> ConstraintSet:
     """便捷函数：把 AleRax 输出（文件或目录）转换为 ``ConstraintSet``。
 
@@ -385,6 +397,8 @@ def convert_from_alerax(
         parallel: 并行模式，``"process"``（默认）或 ``"thread"``。
         min_endpoint_hit_rate: 端点命中率告警阈值（默认 0.5；0 命中必报错）。
         quiet: 不打印 stderr 摘要。
+        reciprocal_subtraction: 是否对互反转移做减法；``None``
+            表示按工具默认值（本适配器默认**不**做）。
 
     Returns:
         统一 ``ConstraintSet``。
@@ -395,6 +409,7 @@ def convert_from_alerax(
         cache_dir=cache_dir,
         min_endpoint_hit_rate=min_endpoint_hit_rate,
         quiet=quiet,
+        reciprocal_subtraction=reciprocal_subtraction,
     )
     return adapter.convert(
         species_tree,

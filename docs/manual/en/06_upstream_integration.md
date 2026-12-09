@@ -47,8 +47,9 @@ suffix stripped first) — `.uml_rec` → ale, `*_transfers.txt` / `*_meanTransf
 `recPhyloXML` → eccetera, `T@` together with `reconciled`/`D@` → ale, `Recipient` and `-->`
 with `Replacing/Additive Transfer` → artra, `Recipient` and `-->` only → ranger. When the
 inputs resolve to **several** tools, `--from-auto` groups
-them, converts each group and merges them with a warning; it is an explicit `--from` that
-requires a single tool.
+them and converts each group; the merge is refused by default when the groups' endpoint
+levels or weight conventions differ, and only `--allow-incompatible-merge` continues (with
+the conflict recorded in diagnostics). An explicit `--from` still requires a single tool.
 
 ---
 
@@ -103,7 +104,7 @@ maxtic-next species_tree.nwk constraints.tsv --ls 180
   branch** is older than **the child of the receptor branch**" — the receptor endpoint stands for
   the child of the receptor branch, not the receptor branch itself (same wording as the
   `--ale-source` help text and 03 §3.2.1). `rec` draws on the reconciliation-record block
-  of `.uml_rec` (in the upstream script that block sits inside the `T@` gate, so pure
+  of `.uml_rec` (in the upstream script that block sits inside the `T@` conditional branch, so pure
   speciation/duplication nodes contribute nothing). **These two conventions are not
   interchangeable**: constraint **counts and total weights both differ** (on the official example
   `rec` yields only 13,999 constraints with a total weight of 5483.31, vs 6438.6 for `trf` —
@@ -112,16 +113,18 @@ maxtic-next species_tree.nwk constraints.tsv --ls 180
   from reconciliation records. The effective convention is printed to stderr.
 - The donor endpoint convention is **`parent_of_donor`** (the donor's parent) — it differs by
   **one species level** from `donor_itself` used by RANGER-DTLx / ARTra / ecceTERA / AleRax.
-  With mixed `--from-auto` input the files are grouped per adapter and a warning is emitted,
-  instead of being silently summed. The merge runs **two** consistency checks
-  (`registry.py:464-483`): different endpoint levels are recorded as `convention_conflict`, and a
+  With mixed `--from-auto` input the files are grouped per adapter; if the two groups differ in
+  convention the merge is **rejected by default** (`IncompatibleMergeError`), and only an
+  explicit `--allow-incompatible-merge` continues and writes the conflict into diagnostics. The
+  merge runs two checks: different endpoint levels are recorded as `convention_conflict`, and a
   different **weight convention** (`weight_semantics` — `[0,1]` support, integer counts and
-  posterior frequencies are incommensurable) as `semantics_conflict`; either one warns on stderr
-  and is written into the diagnostics.
+  posterior frequencies are incommensurable) as `semantics_conflict`.
 - The receptor must not be a leaf (extant species); donor/receptor must be in the species-tree
   label set.
-- In-family **reciprocal subtraction** removes symmetric noise; `support = count / N`, where N
-  is the `N reconciled` figure the report itself declares. The keep test is
+- In-family **reciprocal subtraction** removes symmetric noise (this is the ALE path's
+  inheritance from the original code; the other four adapters do not subtract by default, and
+  `--no-reciprocal-subtraction` disables it here too); `support = count / N`, where N is the
+  `N reconciled` figure the report itself declares (a **true sample count**). The keep test is
   `support > threshold`, so constraints **at or below** `--ale-min-support` (default 0.05) are
   dropped and counted.
 - The `--ale-cache-dir` cache key includes a **species-tree topology fingerprint**:
@@ -144,12 +147,15 @@ m3 = LCA[g1, g4]: Transfer, Mapping --> 61, Edge, Parent = 65, Recipient --> 62
 
 `Mapping --> D` = donor, `Recipient --> R` = receptor → constraint `(D, R)`. One file may contain
 multiple `Reconciliation for Gene Tree N` blocks, summed per edge key across blocks. **The block
-count is not automatically the support denominator**: the denominator is settled in three tiers
-(`_recon_report.py:243-279`) — the sample count the report declares itself (a line such as
-`Total number of optimal solutions: N`, the maximum when several are declared) wins; with no
-declaration, blocks are used only when there is **more than one block** and all blocks share the
-**same leaf set**; otherwise there is no denominator, the weight degrades to an **integer count**,
-and a warning is emitted to stderr.
+count is not automatically the support denominator** (`_recon_report.py`):
+(1) when the declared `Total number of optimal solutions: N` is unique, the number of printed
+solutions equals N and all solutions share the same leaf set, `count / N` is a support
+(`support_over_printed_solutions`); (2) when N is declared but fewer solutions were printed,
+the weight is the **event count inside the printed solution**
+(`event_count_in_printed_solution`) and `min_support` removes no event with count > 0;
+(3) with no declared value, more than one block and identical leaf sets, the block count is
+used as independent repeats; (4) otherwise the weight is an **integer count** with a stderr
+warning.
 
 **Upstream commands (illustrative)**:
 
@@ -271,9 +277,9 @@ Details: [../../adapters/alerax.en.md](../../adapters/alerax.en.md).
 | Tool | Input | Donor/receptor source | Weight | Family filter | CLI |
 |------|-------|-----------------------|--------|---------------|-----|
 | ALE | `*.uml_rec` | `T@D->R` / reconciliation-event sets | count ÷ declared N (fallbacks: 6.1) | yes | `--from ale` |
-| RANGER-DTLx | reconciliation report | `Mapping-->D` / `Recipient-->R` | count ÷ three-tier denominator (6.2) | yes | `--from ranger` |
-| ecceTERA | recPhyloXML | `branchingOut` / `transferBack` | count ÷ declared samples, else blocks | yes | `--from eccetera` |
-| ARTra | `output.txt` | same as RANGER | same as RANGER (three-tier) | yes | `--from artra` |
+| RANGER-DTLx | reconciliation report | `Mapping-->D` / `Recipient-->R` | event count; divided by the number of solutions only when all are printed (6.2) | yes | `--from ranger` |
+| ecceTERA | recPhyloXML | `branchingOut` / `transferBack` | event count; divided by the number of solutions only when all are printed | yes | `--from eccetera` |
+| ARTra | `output.txt` | same as RANGER | same as RANGER (event count; divided by the number of solutions only when all are printed) | yes | `--from artra` |
 | AleRax | `*_transfers.txt` / `*_meanTransfers.txt` | each line `donor receptor` | frequency | no | `--from alerax` |
 
 ## 6.7 End-to-end best practices
@@ -281,9 +287,9 @@ Details: [../../adapters/alerax.en.md](../../adapters/alerax.en.md).
 1. **Dry-run first**: `--dry-run` checks tree/label uniqueness/endpoint validity (especially ecceTERA ID alignment).
 2. **Two stages**: for large family batches, first `-o constraints.tsv` (with `--ale-cache-dir` resume),
    then re-tune ranking (`--ls`/`--ts`/`--d`) on the constraints without re-parsing.
-3. **Auto-detect**: use `--from-auto` when unsure; **mixed-tool inputs** are grouped, converted per
-   tool and merged with a warning, but the merged weights are not comparable — to keep them clean,
-   run one tool at a time with an explicit `--from`.
+3. **Auto-detect**: use `--from-auto` when unsure; **mixed-tool inputs** are grouped and converted per
+   tool, but merging across endpoint levels or weight conventions is refused by default —
+   run one tool at a time with an explicit `--from` unless you deliberately allow the merge.
 4. **Distance filtering**: use `--d` only when constraints actually carry a distance column (ALE 5-col / space 4-col).
 5. **Reproducibility**: fix `--seed`, record version and parameters (both the HTML report and stdout header carry run metadata).
 

@@ -58,6 +58,13 @@ def parse_constraints(lines: Iterable[str]) -> ConstraintSet:
                     "误丢 donor/receptor 或与其余列混淆，已拒绝。\n"
                     "  若确为空格格式，请改用空格分隔：'donor receptor [weight]'。"
                 )
+            if len(parts) > 5:
+                # 超过 family,donor,receptor,weight,distance 的列会被静默忽略，
+                # 使错位/扩展格式数据在无提示的情况下改变含义。
+                raise ValueError(
+                    "逗号格式最多 5 列：'family,donor,receptor[,weight[,distance]]'；"
+                    f"收到 {len(parts)} 列 {parts!r}。请删除多余列或显式定义扩展字段。"
+                )
             family = parts[0]
             words = parts[1:]  # 丢弃首列（与原版 words = words[1:] 一致）
             # words: [donor, receptor, (weight), (distance)]
@@ -87,6 +94,13 @@ def parse_constraints(lines: Iterable[str]) -> ConstraintSet:
             words = line.split()
             if len(words) < 2:
                 continue
+            if len(words) > 4:
+                # 空格格式最多 donor receptor [weight [distance]]；第 5 列起会被
+                # 静默忽略。
+                raise ValueError(
+                    "空格格式最多 4 列：'donor receptor [weight [distance]]'；"
+                    f"收到 {len(words)} 列 {words!r}。请删除多余列或显式定义扩展字段。"
+                )
             donor, receptor = words[0], words[1]
             weight = float(words[2]) if len(words) > 2 else 1.0
             # 与原版 MaxTiC.py:411 一致：空格格式第 4 列为 phylogenetic
