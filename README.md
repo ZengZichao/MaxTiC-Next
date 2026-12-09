@@ -90,11 +90,11 @@ pip install MaxTiC-Next            # basic install (core functionality, standard
 pip install "MaxTiC-Next[report]"  # full install (adds jinja2/plotly for the interactive HTML report)
 ```
 
-> **Revision note.** PyPI serves 0.1.1, 0.2.0 and 0.2.1. The revision evaluated in the
-> accompanying paper is `v0.2.1-review-2026-12`, based on the 0.2.1 release; it is not a
-> separate PyPI release, and `maxtic-next --version` prints that label. Its exact file-level
-> identity is recorded in `SOURCE_MANIFEST.json`. The 0.2.1 release is archived on Zenodo
-> (version DOI 10.5281/zenodo.24133728).
+> **Release note.** PyPI serves 0.1.1, 0.2.0, 0.2.1 and 0.3.0. The revision evaluated in
+> the accompanying paper is release `v0.3.0`; `maxtic-next --version` prints `0.3.0`, and its
+> exact file-level identity is recorded in `SOURCE_MANIFEST.json`. Release archives are
+> deposited on Zenodo under the concept DOI 10.5281/zenodo.23053050, which always resolves to
+> the latest version; the version DOI is listed on that record.
 
 From a source checkout (development):
 
@@ -134,7 +134,7 @@ Offline / without installing, from the repository root:
 ```bash
 export PYTHONPATH=src
 python -m maxtic_next --help
-python -m maxtic_next --version   # MaxTiC-Next 0.2.1
+python -m maxtic_next --version   # MaxTiC-Next 0.3.0
 ```
 
 ## Usage

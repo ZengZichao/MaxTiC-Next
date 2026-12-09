@@ -261,10 +261,12 @@ def _version_bearing_texts() -> dict[str, str]:
 
 
 def test_version_is_declared_consistently() -> None:
-    """版本号在 5 处声明处必须相同；Docker 侧必须可用 `ARG MAXTIC_VERSION` 校验。
+    """包、CLI、Docker 与 Singularity 的版本号必须相同。
 
-    改前：`0.1.0` 在四处一致，但 Dockerfile 只在注释里出现 tag（无 ARG/LABEL），
-    镜像版本也就无从校验。
+    容器侧必须可用 ``ARG MAXTIC_VERSION`` 校验，且镜像带 OCI 版本标签。
+    独立的 conda 配方不在这个集合内：它的校验和取自已发布的源码归档，
+    只能在归档生成后更新，因此允许比源码 tag 晚一个版本；
+    配方本身由 ``test_bioconda_recipe_is_well_formed`` 校验。
     """
     texts = _version_bearing_texts()
     declared = {
@@ -273,11 +275,6 @@ def test_version_is_declared_consistently() -> None:
         ),
         "src/maxtic_next/__init__.py": re.search(
             r'__version__ = "([^"]+)"', texts["src/maxtic_next/__init__.py"]
-        ).group(1),
-        # 配方用 jinja 变量声明版本（`{% set version = "0.1.0" %}`），
-        # `version: {{ version }}` 只是引用它。
-        "bioconda/meta.yaml": re.search(
-            r'\{%\s*set version\s*=\s*"([\w.]+)"\s*%\}', texts["bioconda/meta.yaml"]
         ).group(1),
         "Singularity.def": re.search(
             r"^\s*Version\s+([\w.]+)", texts["Singularity.def"], re.M
@@ -288,3 +285,13 @@ def test_version_is_declared_consistently() -> None:
     assert "org.opencontainers.image.version=" in texts["Dockerfile"], (
         "镜像缺少 OCI 版本标签，无法校验'镜像里是哪个版本'"
     )
+
+
+def test_bioconda_recipe_is_well_formed() -> None:
+    """Conda 配方版本可读，且校验和是完整的 SHA-256。"""
+    text = _version_bearing_texts()["bioconda/meta.yaml"]
+    version = re.search(r'\{%\s*set version\s*=\s*"([\w.]+)"\s*%\}', text)
+    digest = re.search(r"sha256:\s*([0-9a-f]{64})\b", text)
+    assert version is not None, "bioconda/meta.yaml 缺少 version 变量"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version.group(1))
+    assert digest is not None, "bioconda/meta.yaml 的 sha256 不是 64 位十六进制"

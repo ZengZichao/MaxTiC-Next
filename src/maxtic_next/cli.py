@@ -164,7 +164,12 @@ def build_parser() -> argparse.ArgumentParser:
             "对物种树内部节点排序，以兼容水平基因转移（HGT）推导的加权时间约束。"
         ),
     )
-    parser.add_argument("--version", action="version", version=f"MaxTiC-Next {PACKAGE_VERSION} ({PACKAGE_REVISION})")
+    revision_label = PACKAGE_REVISION if PACKAGE_REVISION != f"v{PACKAGE_VERSION}" else ""
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"MaxTiC-Next {PACKAGE_VERSION}" + (f" ({revision_label})" if revision_label else ""),
+    )
     parser.add_argument(
         "species_tree",
         help="物种树文件路径（Newick，内部节点标签在 bootstrap 字段；"
