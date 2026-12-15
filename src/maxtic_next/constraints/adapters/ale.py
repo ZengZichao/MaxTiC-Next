@@ -62,8 +62,8 @@ donor** branch should be older than the **child of the receptor** branch"，其�
 """
 
 import hashlib
+import json
 import os
-import pickle
 from typing import Any, Dict, List, Optional, Tuple
 
 from maxtic_next.constraints.constraint import Constraint, ConstraintSet
@@ -192,6 +192,69 @@ def _parent_map_identity(parent_map: Dict[str, object]) -> str:
     )
 
 
+def _cache_file_path(cache_dir: str, key: str) -> str:
+    """文件级缓存条目路径（``<key>.json``）。
+
+    BUG-12：旧缓存是 ``.pkl``（pickle）。pickle 反序列化会执行文件里的任意代码，
+    而缓存目录可能被用户/上游工具写入；同时"形状不对但本身合法的 pickle"
+    （如两元素元组）会在后续下标处抛 IndexError/KeyError。故改用 JSON：
+    旧 ``.pkl`` 条目不再被读取（冷启动重新解析），坏条目一律视为未命中。
+    """
+    return os.path.join(cache_dir, key + ".json")
+
+
+def _load_cached_payload(cache_file: str) -> Optional[Tuple]:
+    """读取并**严格校验**缓存载荷；任何异常或形状不符都返回 ``None``（未命中）。
+
+    合法形状：``[rec 字典, trf 字典, number 整数, family 字符串, trees_seen 整数,
+    stats 字典]``。校验失败只意味着"重新解析这个家族"，绝不把缓存文件里的
+    问题变成运行期崩溃。
+    """
+    try:
+        with open(cache_file, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, list) or len(data) != 6:
+        return None
+    constraints_rec, constraints_trf, number, family, trees_seen, stats = data
+    if not isinstance(constraints_rec, dict) or not isinstance(constraints_trf, dict):
+        return None
+    if not isinstance(stats, dict) or not isinstance(family, str):
+        return None
+    if not isinstance(number, int) or isinstance(number, bool):
+        return None
+    if not isinstance(trees_seen, int) or isinstance(trees_seen, bool):
+        return None
+    for counts in (constraints_rec, constraints_trf):
+        for key, value in counts.items():
+            if not isinstance(key, str):
+                return None
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                return None
+    return (constraints_rec, constraints_trf, int(number), family, int(trees_seen), stats)
+
+
+def _save_cached_payload(cache_file: str, payload: Tuple) -> None:
+    """把缓存载荷原子写入 ``.json`` 条目（临时文件 + ``os.replace``）。"""
+    parent = os.path.dirname(cache_file)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{cache_file}.tmp.{os.getpid()}"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(list(payload), fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, cache_file)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def _process_family_worker(args: Tuple):
     """模块级 worker 函数（可 pickle，供 ``ProcessPoolExecutor`` 调用）。
 
@@ -215,7 +278,7 @@ def _process_family_worker(args: Tuple):
     )
     species_identity = args[6] if len(args) > 6 else None
 
-    # ---- 文件级缓存（断点续传，与 ALEAdapter._load_cache 一致）----
+    # ---- 文件级缓存（断点续传，JSON；与 ALEAdapter._load_cache 一致）----
     cache_payload = None
     cache_file = None
     if cache_dir:
@@ -230,17 +293,8 @@ def _process_family_worker(args: Tuple):
             f"{st.st_size}|{min_support}|{min_family_size}|{identity}"
         )
         key = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-        cache_file = os.path.join(cache_dir, key + ".pkl")
-        if os.path.exists(cache_file):
-            try:
-                with open(cache_file, "rb") as fh:
-                    cache_payload = pickle.load(fh)
-            except Exception:
-                cache_payload = None
-        if isinstance(cache_payload, tuple) and len(cache_payload) < 6:
-            # 缺字段（4/5 元组）载荷：无采样数/诊断信息。键已升版，正常不会被读到；
-            # 若用户手工混入，则据 transfers 反推并明确标注口径不可信。
-            cache_payload = tuple(cache_payload) + (cache_payload[2], _legacy_stats(cache_payload))
+        cache_file = _cache_file_path(cache_dir, key)
+        cache_payload = _load_cached_payload(cache_file)
     if cache_payload is not None:
         return cache_payload
 
@@ -373,11 +427,9 @@ def _process_family_worker(args: Tuple):
 
     payload = (constraints_rec, constraints_trf, number, family, trees_seen, stats)
 
-    # ---- 缓存写入（与 ALEAdapter._save_cache 一致）----
+    # ---- 缓存写入（与 ALEAdapter._save_cache 一致；JSON，见 _load_cached_payload）----
     if cache_dir and cache_file is not None:
-        os.makedirs(cache_dir, exist_ok=True)
-        with open(cache_file, "wb") as fh:
-            pickle.dump(payload, fh)
+        _save_cached_payload(cache_file, payload)
 
     return payload
 
@@ -556,27 +608,12 @@ class ALEAdapter:
     def _load_cache(self, rec_path: str) -> Optional[Tuple]:
         if not self.cache_dir:
             return None
-        key = self._cache_key(rec_path)
-        cache_file = os.path.join(self.cache_dir, key + ".pkl")
-        if os.path.exists(cache_file):
-            try:
-                with open(cache_file, "rb") as fh:
-                    payload = pickle.load(fh)
-            except Exception:
-                return None
-            if isinstance(payload, tuple) and len(payload) < 6:
-                return tuple(payload) + (payload[2], _legacy_stats(payload))
-            return payload
-        return None
+        return _load_cached_payload(_cache_file_path(self.cache_dir, self._cache_key(rec_path)))
 
     def _save_cache(self, rec_path: str, payload: Tuple) -> None:
         if not self.cache_dir:
             return
-        os.makedirs(self.cache_dir, exist_ok=True)
-        key = self._cache_key(rec_path)
-        cache_file = os.path.join(self.cache_dir, key + ".pkl")
-        with open(cache_file, "wb") as fh:
-            pickle.dump(payload, fh)
+        _save_cached_payload(_cache_file_path(self.cache_dir, self._cache_key(rec_path)), payload)
 
     def _process_family(self, rec_path: str) -> Tuple:
         """解析单个 ``.uml_rec`` 文件。

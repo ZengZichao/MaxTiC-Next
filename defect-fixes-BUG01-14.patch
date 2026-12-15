@@ -1,0 +1,1079 @@
+diff --git a/src/maxtic_next/api.py b/src/maxtic_next/api.py
+index 459e3e5..8fc91e4 100644
+--- a/src/maxtic_next/api.py
++++ b/src/maxtic_next/api.py
+@@ -255,6 +255,23 @@ def rank(
+         local_search_stop_strategy=local_search_stop_strategy,
+     )
+ 
++    # ---- 选项组合的语义冲突：显式拒绝，不静默择一 ----
++    # BUG-13：--from-ale 与 --from <tool> 同时给出时，旧实现按"from_tool 优先"
++    # 静默择一，另一条被无声丢弃（用户可能对 --from ranger 的拼写很确信）。
++    if from_ale and from_tool and from_tool != "ale":
++        raise ValueError(
++            f"--from-ale 与 --from {from_tool} 同时给出，两条输入口径冲突。"
++            "--from-ale 等价于 --from ale；请只保留一个（若确实要按 ALE 解析，"
++            "用 --from ale 或 --from-ale 之一即可）。"
++        )
++    # BUG-10：祖先映射规则只在目标类群剪裁内部生效，单独给出时旧实现静默无效。
++    if ancestor_map and target_clade is None:
++        raise ValueError(
++            "--target-clade-ancestor-map 需要配合 --target-clade 使用："
++            "该规则只决定「外部祖先如何映射到根」，没有目标类群时不会剪裁任何约束，"
++            "单独给出等于没写。请同时给出 --target-clade <内部节点标签>，或去掉该选项。"
++        )
++
+     # 规范化约束路径为列表
+     if isinstance(constraints_path, (list, tuple)):
+         cons_list = [str(p) for p in constraints_path]
+@@ -282,6 +299,15 @@ def rank(
+             "constraints_out/-o 仅在适配器模式（--from <tool> / --from-ale）下有效；"
+             "文本约束模式请直接使用输入文件（已是统一格式）。"
+         )
++    if constraints_out is not None and not force and os.path.exists(constraints_out):
++        # BUG-06：-o/--constraints-out 过去由适配器直接 open(..., "w")，
++        # 绕过三件套的覆盖守卫，静默覆盖用户既有文件（也不返回退出码 3）。
++        # 这里与 io.output 的覆盖守卫同口径：既有文件必须显式 --force。
++        raise FileExistsError(
++            f"输出文件已存在：{constraints_out}\n"
++            "为避免静默覆盖既有结果，已中止。请改用其它 -o/--constraints-out 路径，"
++            "或加 --force 显式覆盖。"
++        )
+ 
+     # ---- 预检（可选插入点，早于正式排序）----
+     adapter_diagnostics: Dict = {}
+diff --git a/src/maxtic_next/cli.py b/src/maxtic_next/cli.py
+index 3e2821a..3e8b162 100644
+--- a/src/maxtic_next/cli.py
++++ b/src/maxtic_next/cli.py
+@@ -627,8 +627,21 @@ def main(argv: Optional[List[str]] = None) -> None:
+     except FileExistsError as exc:
+         sys.stderr.write(f"{exc}\n")
+         sys.exit(3)
++    except OSError as exc:
++        # BUG-01：输入路径不存在/是目录、输出前缀的父目录不可写等文件系统错误，
++        # 旧实现不在本处捕获，直接抛裸 traceback 并以退出码 1 结束。契约是退出码 4
++        # 加带 `错误：` 前缀的中文提示（输入路径本身的问题由 io 层给出更具体的信息）。
++        sys.stderr.write(
++            f"错误：{exc}\n"
++            "  提示：请检查输入路径是否存在且可读、是否误把目录当成文件；"
++            "以及 -p/--output-prefix 的父目录是否存在且可写。\n"
++        )
++        sys.exit(4)
+     except (ValueError, KeyError, RecursionError) as exc:
+-        sys.stderr.write(f"错误：{exc}\n")
++        # BUG-11：KeyError 的 str() 会给整条消息再套一层引号（错误："…"），
++        # 用户看到的是多余引号。单个字符串参数时直接取原文。
++        message = exc.args[0] if isinstance(exc, KeyError) and len(exc.args) == 1 else exc
++        sys.stderr.write(f"错误：{message}\n")
+         sys.exit(4)
+ 
+     # 预检（dry-run）退出码：只取结构化 ok 字段。
+diff --git a/src/maxtic_next/constraints/adapters/ale.py b/src/maxtic_next/constraints/adapters/ale.py
+index 3fccbba..a50c546 100644
+--- a/src/maxtic_next/constraints/adapters/ale.py
++++ b/src/maxtic_next/constraints/adapters/ale.py
+@@ -62,8 +62,8 @@ donor** branch should be older than the **child of the receptor** branch"，其
+ """
+ 
+ import hashlib
++import json
+ import os
+-import pickle
+ from typing import Any, Dict, List, Optional, Tuple
+ 
+ from maxtic_next.constraints.constraint import Constraint, ConstraintSet
+@@ -192,6 +192,69 @@ def _parent_map_identity(parent_map: Dict[str, object]) -> str:
+     )
+ 
+ 
++def _cache_file_path(cache_dir: str, key: str) -> str:
++    """文件级缓存条目路径（``<key>.json``）。
++
++    BUG-12：旧缓存是 ``.pkl``（pickle）。pickle 反序列化会执行文件里的任意代码，
++    而缓存目录可能被用户/上游工具写入；同时"形状不对但本身合法的 pickle"
++    （如两元素元组）会在后续下标处抛 IndexError/KeyError。故改用 JSON：
++    旧 ``.pkl`` 条目不再被读取（冷启动重新解析），坏条目一律视为未命中。
++    """
++    return os.path.join(cache_dir, key + ".json")
++
++
++def _load_cached_payload(cache_file: str) -> Optional[Tuple]:
++    """读取并**严格校验**缓存载荷；任何异常或形状不符都返回 ``None``（未命中）。
++
++    合法形状：``[rec 字典, trf 字典, number 整数, family 字符串, trees_seen 整数,
++    stats 字典]``。校验失败只意味着"重新解析这个家族"，绝不把缓存文件里的
++    问题变成运行期崩溃。
++    """
++    try:
++        with open(cache_file, "r", encoding="utf-8") as fh:
++            data = json.load(fh)
++    except (OSError, ValueError):
++        return None
++    if not isinstance(data, list) or len(data) != 6:
++        return None
++    constraints_rec, constraints_trf, number, family, trees_seen, stats = data
++    if not isinstance(constraints_rec, dict) or not isinstance(constraints_trf, dict):
++        return None
++    if not isinstance(stats, dict) or not isinstance(family, str):
++        return None
++    if not isinstance(number, int) or isinstance(number, bool):
++        return None
++    if not isinstance(trees_seen, int) or isinstance(trees_seen, bool):
++        return None
++    for counts in (constraints_rec, constraints_trf):
++        for key, value in counts.items():
++            if not isinstance(key, str):
++                return None
++            if not isinstance(value, (int, float)) or isinstance(value, bool):
++                return None
++    return (constraints_rec, constraints_trf, int(number), family, int(trees_seen), stats)
++
++
++def _save_cached_payload(cache_file: str, payload: Tuple) -> None:
++    """把缓存载荷原子写入 ``.json`` 条目（临时文件 + ``os.replace``）。"""
++    parent = os.path.dirname(cache_file)
++    if parent:
++        os.makedirs(parent, exist_ok=True)
++    tmp_path = f"{cache_file}.tmp.{os.getpid()}"
++    try:
++        with open(tmp_path, "w", encoding="utf-8") as fh:
++            json.dump(list(payload), fh)
++            fh.flush()
++            os.fsync(fh.fileno())
++        os.replace(tmp_path, cache_file)
++    except BaseException:
++        try:
++            os.unlink(tmp_path)
++        except OSError:
++            pass
++        raise
++
++
+ def _process_family_worker(args: Tuple):
+     """模块级 worker 函数（可 pickle，供 ``ProcessPoolExecutor`` 调用）。
+ 
+@@ -215,7 +278,7 @@ def _process_family_worker(args: Tuple):
+     )
+     species_identity = args[6] if len(args) > 6 else None
+ 
+-    # ---- 文件级缓存（断点续传，与 ALEAdapter._load_cache 一致）----
++    # ---- 文件级缓存（断点续传，JSON；与 ALEAdapter._load_cache 一致）----
+     cache_payload = None
+     cache_file = None
+     if cache_dir:
+@@ -230,17 +293,8 @@ def _process_family_worker(args: Tuple):
+             f"{st.st_size}|{min_support}|{min_family_size}|{identity}"
+         )
+         key = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+-        cache_file = os.path.join(cache_dir, key + ".pkl")
+-        if os.path.exists(cache_file):
+-            try:
+-                with open(cache_file, "rb") as fh:
+-                    cache_payload = pickle.load(fh)
+-            except Exception:
+-                cache_payload = None
+-        if isinstance(cache_payload, tuple) and len(cache_payload) < 6:
+-            # 缺字段（4/5 元组）载荷：无采样数/诊断信息。键已升版，正常不会被读到；
+-            # 若用户手工混入，则据 transfers 反推并明确标注口径不可信。
+-            cache_payload = tuple(cache_payload) + (cache_payload[2], _legacy_stats(cache_payload))
++        cache_file = _cache_file_path(cache_dir, key)
++        cache_payload = _load_cached_payload(cache_file)
+     if cache_payload is not None:
+         return cache_payload
+ 
+@@ -373,11 +427,9 @@ def _process_family_worker(args: Tuple):
+ 
+     payload = (constraints_rec, constraints_trf, number, family, trees_seen, stats)
+ 
+-    # ---- 缓存写入（与 ALEAdapter._save_cache 一致）----
++    # ---- 缓存写入（与 ALEAdapter._save_cache 一致；JSON，见 _load_cached_payload）----
+     if cache_dir and cache_file is not None:
+-        os.makedirs(cache_dir, exist_ok=True)
+-        with open(cache_file, "wb") as fh:
+-            pickle.dump(payload, fh)
++        _save_cached_payload(cache_file, payload)
+ 
+     return payload
+ 
+@@ -556,27 +608,12 @@ class ALEAdapter:
+     def _load_cache(self, rec_path: str) -> Optional[Tuple]:
+         if not self.cache_dir:
+             return None
+-        key = self._cache_key(rec_path)
+-        cache_file = os.path.join(self.cache_dir, key + ".pkl")
+-        if os.path.exists(cache_file):
+-            try:
+-                with open(cache_file, "rb") as fh:
+-                    payload = pickle.load(fh)
+-            except Exception:
+-                return None
+-            if isinstance(payload, tuple) and len(payload) < 6:
+-                return tuple(payload) + (payload[2], _legacy_stats(payload))
+-            return payload
+-        return None
++        return _load_cached_payload(_cache_file_path(self.cache_dir, self._cache_key(rec_path)))
+ 
+     def _save_cache(self, rec_path: str, payload: Tuple) -> None:
+         if not self.cache_dir:
+             return
+-        os.makedirs(self.cache_dir, exist_ok=True)
+-        key = self._cache_key(rec_path)
+-        cache_file = os.path.join(self.cache_dir, key + ".pkl")
+-        with open(cache_file, "wb") as fh:
+-            pickle.dump(payload, fh)
++        _save_cached_payload(_cache_file_path(self.cache_dir, self._cache_key(rec_path)), payload)
+ 
+     def _process_family(self, rec_path: str) -> Tuple:
+         """解析单个 ``.uml_rec`` 文件。
+diff --git a/src/maxtic_next/dry_run.py b/src/maxtic_next/dry_run.py
+index e16b002..c218246 100644
+--- a/src/maxtic_next/dry_run.py
++++ b/src/maxtic_next/dry_run.py
+@@ -48,7 +48,16 @@ def _check_species_tree(tree: Tree, issues: List[Dict]) -> None:
+             }
+         )
+     if not internal:
+-        issues.append({"severity": "warning", "message": "物种树没有内部节点，排序无意义。"})
++        # BUG-03：旧实现只给 warning（预检 exit 0），而正式运行在建图阶段
++        # KeyError(-1) 后报 `错误：-1`。无内部节点 ⇒ 没有任何可排序的对象，
++        # 一律按 error 处理，使预检与正式运行的判定口径一致。
++        issues.append(
++            {
++                "severity": "error",
++                "message": "物种树没有内部节点（例如 'A;'、'();'），没有可排序的节点，"
++                "排序无意义。请提供含内部节点的物种树（如 '((A:1,B:1)1:1,C:1)2;'）。",
++            }
++        )
+     # ：重复叶子名会让节点标识塌缩
+     dup_leaves = tree.duplicate_leaf_names()
+     if dup_leaves:
+@@ -93,7 +102,7 @@ def _check_target_clade(tree: Tree, target_clade: Optional[str], issues: List[Di
+     if target_clade is None:
+         return
+     try:
+-        tree.label_to_node_id(target_clade)
++        target_id = tree.label_to_node_id(target_clade)
+     except KeyError:
+         issues.append(
+             {
+@@ -103,6 +112,17 @@ def _check_target_clade(tree: Tree, target_clade: Optional[str], issues: List[Di
+                 f"请检查标签是否为物种树内部节点的 bootstrap 标签。",
+             }
+         )
++        return
++    if tree.is_leaf(target_id):
++        # BUG-09：叶子不是"类群根"，以叶子为类群只会把全部约束剪掉、静默得到空集。
++        issues.append(
++            {
++                "severity": "error",
++                "message": f"--target-clade 指定的标签 {target_clade!r} 是**叶子**，"
++                "不是类群根。目标类群根必须是内部节点的 bootstrap 标签，"
++                "否则剪裁会把所有约束丢掉、静默得到一个空约束集。",
++            }
++        )
+ 
+ 
+ def _check_constraints_file(
+@@ -180,6 +200,11 @@ def _check_ale_files(rec_files: List[str], issues: List[Dict]) -> None:
+                 {"severity": "error", "message": f"上游输出文件（.uml_rec 等）不存在：{f}"}
+             )
+             continue
++        if os.path.isdir(f):
++            # BUG-05：AleRax 的输入本来就是**目录**（reconciliations/summaries/），
++            # 旧实现无条件 open() 一个目录并抛出 IsADirectoryError，把它报成致命错误，
++            # 而正式运行同一输入是正常的。目录的内容由下方真实转换校验。
++            continue
+         try:
+             with open_text(f, encoding="utf-8-sig") as fh:
+                 fh.readline()
+diff --git a/src/maxtic_next/io/compression.py b/src/maxtic_next/io/compression.py
+index 08c8fde..6e0bacf 100644
+--- a/src/maxtic_next/io/compression.py
++++ b/src/maxtic_next/io/compression.py
+@@ -361,6 +361,24 @@ def _archive_stem(path: str) -> str:
+     return stem or "members"
+ 
+ 
++def _alerax_archive_root(members: Sequence[str]) -> Optional[str]:
++    """从解包出的成员路径推断 **AleRax 输出根目录**（含 ``reconciliations/summaries``）。
++
++    BUG-04：归档成员常带一层顶层目录（``run/reconciliations/summaries/...``）。
++    旧实现把"解包目标根"当成 AleRax 输出根返回，适配器再在其下找
++    ``reconciliations/summaries`` 自然找不到（手工解包后指向 ``run/`` 却正常）。
++    这里按成员路径里 ``reconciliations/summaries/`` 之前的目录切出真正的根。
++    """
++    marker = "reconciliations/summaries/"
++    for member in members:
++        norm = member.replace(os.sep, "/")
++        idx = norm.find(marker)
++        if idx >= 0:
++            base = norm[:idx].rstrip("/")
++            return base.replace("/", os.sep) if base else None
++    return None
++
++
+ def expand_archive_inputs(
+     paths: Sequence[str], tool: Optional[str] = None
+ ) -> Tuple[List[str], Dict[str, List[str]]]:
+@@ -401,10 +419,11 @@ def expand_archive_inputs(
+         if not members:
+             out.append(p)  # 空归档：交给读取层给出清晰报错，不静默丢输入
+             continue
+-        if tool in ("alerax", "auto") and any(
+-            "reconciliations/summaries" in m.replace(os.sep, "/") for m in members
+-        ):
+-            expanded: List[str] = [root]
++        if tool in ("alerax", "auto"):
++            # AleRax 的输入是**目录约定**：返回含 reconciliations/summaries 的
++            # 真实输出根，而不是解包目标根（后者可能多一层归档顶层目录）。
++            alerax_root = _alerax_archive_root(members)
++            expanded = [alerax_root] if alerax_root is not None else members
+         else:
+             expanded = members
+         archives[p] = expanded
+diff --git a/src/maxtic_next/io/output.py b/src/maxtic_next/io/output.py
+index 547338c..19df90c 100644
+--- a/src/maxtic_next/io/output.py
++++ b/src/maxtic_next/io/output.py
+@@ -193,13 +193,34 @@ def write_three_files(
+     return informative_file, conflicting_file, partial_file
+ 
+ 
++def ensure_outputs_available(paths: Iterable[str], force: bool = False) -> None:
++    """在**写出任何产物之前**统一做覆盖守卫（BUG-08）。
++
++    三件套、``--random-trees`` 分布文件属于同一次运行的产物集合：旧实现先写
++    分布文件、后写三件套，于是"三件套已存在 ⇒ 退出码 3"的失败运行仍会留下
++    一个新的分布文件。调用方应在产生任何写入前先调用本函数，让失败运行
++    **零新建产物**。
++
++    Raises:
++        FileExistsError: 任一目标已存在、非本次运行写出、且未给 ``force``。
++    """
++    for path in paths:
++        _ensure_not_overwritten(path, force)
++
++
+ def write_aux_file(path: str, lines: Iterable[str], force: bool = False) -> str:
+     """原子写入一个辅助产物（如 ``--random-trees`` 的能量/相似度分布）。"""
+     _atomic_dump(path, lines, force=force)
+     return path
+ 
+ 
+-__all__ = ["write_three_files", "write_aux_file", "write_text_file_atomic", "format_summary"]
++__all__ = [
++    "ensure_outputs_available",
++    "write_three_files",
++    "write_aux_file",
++    "write_text_file_atomic",
++    "format_summary",
++]
+ 
+ 
+ def _g(x: float) -> str:
+diff --git a/src/maxtic_next/io/parsing.py b/src/maxtic_next/io/parsing.py
+index 90113a0..0e61ebe 100644
+--- a/src/maxtic_next/io/parsing.py
++++ b/src/maxtic_next/io/parsing.py
+@@ -14,6 +14,7 @@
+ """
+ 
+ import math
++import os
+ from typing import List
+ 
+ from maxtic_next.constraints.constraint import ConstraintSet
+@@ -153,6 +154,24 @@ def validate_constraint_set(cset: ConstraintSet, origin: str = "constraints") ->
+             )
+ 
+ 
++def _require_input_file(path: str, what: str) -> None:
++    """在打开前校验输入路径：必须是存在的**文件**（BUG-01）。
++
++    旧实现在这里直接 `open()`，于是"路径不存在 / 传了目录"表现为
++    ``FileNotFoundError`` / ``IsADirectoryError`` 的裸 traceback（CLI 退出码 1），
++    而不是带 ``错误：`` 前缀的中文提示与退出码 4。此处把两类最常见的手误
++    转成 :class:`ValueError`（CLI 统一按退出码 4 处理）。
++    """
++    if os.path.isdir(path):
++        raise ValueError(
++            f"{what} {path} 是一个目录，需要一个文件路径。\n"
++            "  说明：目录输入只对 --from alerax 的 AleRax 输出目录有意义；"
++            "其余场景请指向具体的约束文件 / Newick 文件。"
++        )
++    if not os.path.exists(path):
++        raise ValueError(f"{what}不存在：{path}。请检查路径拼写（或先用 ls 确认文件存在）。")
++
++
+ def read_newick_file(path: str) -> Tree:
+     """读取 Newick 文件并解析为 ``Tree``。
+ 
+@@ -160,6 +179,7 @@ def read_newick_file(path: str) -> Tree:
+     ：折行书写的 Newick 在真实数据中常见，故此处把整份文件拼接为一条
+     序列后再解析；空文件给出清晰错误而非 ``IndexError``。
+     """
++    _require_input_file(path, "物种树文件")
+     lines = _read_text_lines(path)
+     seq = "".join(line.strip() for line in lines).strip()
+     if not seq:
+@@ -181,6 +201,7 @@ def read_constraints_file(path: str) -> ConstraintSet:
+     注：按距离过滤由 ``ConstraintSet.filter_by_distance`` 在排序阶段执行，
+     不在此处发生；解析层不接收任何过滤参数。
+     """
++    _require_input_file(path, "约束文件")
+     lines = [_strip_inline(ln) for ln in _read_text_lines(path)]
+     validate_constraint_lines(lines, path)
+     try:
+diff --git a/src/maxtic_next/prune.py b/src/maxtic_next/prune.py
+index fe050e5..51308f6 100644
+--- a/src/maxtic_next/prune.py
++++ b/src/maxtic_next/prune.py
+@@ -67,10 +67,20 @@ def prune_constraints(
+ 
+     Raises:
+         KeyError: 当 ``target_clade`` 不是物种树中的有效标签时。
++        ValueError: 当 ``target_clade`` 指到**叶子**时（叶子不是类群根，
++            旧实现会把全部约束剪掉、静默得到空集）。
+     """
+     target_id = _label_to_id(tree, target_clade)
+     if target_id is None:
+         raise KeyError(f"--target-clade 指定的节点 {target_clade!r} 不在物种树中")
++    if tree.is_leaf(target_id):
++        # BUG-09：旧实现接受叶子标签，但"以叶子为根的子树"只含它自己，
++        # 于是所有约束都被当作跨类群丢弃，静默产出空约束集（0 总权重的
++        # 平凡最优序），用户看不出是自己传错了标签。此处显式拒绝。
++        raise ValueError(
++            f"--target-clade 指定的标签 {target_clade!r} 是叶子，不是类群根。"
++            "目标类群根必须是内部节点的 bootstrap 标签（叶子的祖先节点）。"
++        )
+     root_label = tree.get_bootstrap(tree.get_root())
+ 
+     kept: ConstraintSet = ConstraintSet()
+diff --git a/src/maxtic_next/ranking/ranker.py b/src/maxtic_next/ranking/ranker.py
+index af0f45b..ec9dfd0 100644
+--- a/src/maxtic_next/ranking/ranker.py
++++ b/src/maxtic_next/ranking/ranker.py
+@@ -62,6 +62,7 @@ from maxtic_next.config import (
+ from maxtic_next.constraints.constraint import ConstraintSet
+ from maxtic_next.io.output import (
+     begin_output_run,
++    ensure_outputs_available,
+     format_summary,
+     write_aux_file,
+     write_three_files,
+@@ -575,6 +576,22 @@ class Ranker:
+                 "(3) 使用支持多歧的下游工具。"
+             )
+ 
++    def _ensure_output_targets(self) -> None:
++        """在写出任何产物之前，统一检查本次运行的全部产物目标（BUG-08）。
++
++        产物集合 = 三件套（始终）+ ``--random-trees`` 分布文件（仅该选项开启时）。
++        HTML 报告仍按原语义"降级不失败"（见 ``write_html_report``），故不在此列。
++        """
++        suf_filtered, suf_conflicting, suf_partial, suf_dist = OUTPUT_SUFFIXES[self.output_style]
++        targets = [
++            self.output_prefix + suf_filtered,
++            self.output_prefix + suf_conflicting,
++            self.output_prefix + suf_partial,
++        ]
++        if self.random_trees > 0:
++            targets.append(self.output_prefix + suf_dist)
++        ensure_outputs_available(targets, force=self.force)
++
+     def _assert_unique_leaf_names(self, tree: Tree) -> None:
+         """叶子名必须唯一。
+ 
+@@ -708,6 +725,14 @@ class Ranker:
+ 
+         # 守卫：内部节点标签唯一性强制校验（主流程，非可选）
+         # 重复或空标签会导致 label_to_id 字典键塌缩 → graph 建图自环 → 死循环或静默丢节点
++        if not internal_nodes:
++            # BUG-03：无内部节点的树（'A;'、'();'）过去一路走到"把叶子的父节点
++            # 当作内部标签"那一步，抛 KeyError(-1)，用户只看到 `错误：-1`。
++            # 这里提前给出可操作的说明（与 dry_run 的 error 级判定同口径）。
++            raise ValueError(
++                "物种树没有内部节点（例如 'A;'、'();'），没有可排序的节点。"
++                "请提供含内部节点的物种树（如 '((A:1,B:1)1:1,C:1)2;'）。"
++            )
+         if len(internal_nodes) != len(set(internal_nodes)):
+             dup = [x for x in internal_nodes if internal_nodes.count(x) > 1]
+             raise ValueError(
+@@ -746,19 +771,20 @@ class Ranker:
+         n_self_loops = int(distance_report.get("self_loops_dropped", 0))
+         if self.min_transfer_distance > 0 and bool(distance_report.get("ignored")):
+             if n_without_col and n_without_col == n_before:
+-                warnings.append(
+-                    f"ERROR: --min-transfer-distance={self.min_transfer_distance} "
+-                    f"被忽略（{n_without_col}/{n_before} 条约束不含 phylogenetic "
+-                    f"distance 列，无距离列的约束一律保留，即本次运行一条也没按距离"
+-                    f"删除）。与 --dry-run 报告同口径：这是 error 级，因为用户要求了"
+-                    "过滤、却没有得到过滤。需要按距离过滤请提供 4 列（空格格式）或"
+-                    "5 列（ALE 逗号格式）输入；不需要请去掉该选项。"
+-                )
+-            else:
+-                warnings.append(
+-                    f"WARNING: --min-transfer-distance={self.min_transfer_distance} "
+-                    f"未删除任何约束（{n_kept}/{n_before} 条距离均大于该阈值）。"
++                # BUG-07：旧实现把这条"error 级"问题写进 warnings，于是它随摘要
++                # 打到 **stdout**（污染可机读摘要）且退出码仍是 0——与 --dry-run
++                # 的 exit 1 口径相反，用户以为过滤生效了。这里真正中止运行。
++                raise ValueError(
++                    f"--min-transfer-distance={self.min_transfer_distance} 被忽略："
++                    f"{n_without_col}/{n_before} 条约束不含 phylogenetic distance 列"
++                    "（4 列空格格式 / 5 列 ALE 逗号格式），而无距离列的约束一律保留，"
++                    "即本次运行不会按距离删除任何约束。若确需按距离过滤，请补充距离列；"
++                    "若不需要，请去掉 --min-transfer-distance。"
+                 )
++            warnings.append(
++                f"WARNING: --min-transfer-distance={self.min_transfer_distance} "
++                f"未删除任何约束（{n_kept}/{n_before} 条距离均大于该阈值）。"
++            )
+         elif n_dropped:
+             warnings.append(
+                 f"NOTE: --min-transfer-distance={self.min_transfer_distance} 丢弃 "
+@@ -1089,6 +1115,11 @@ class Ranker:
+         self.edge = edge
+         self.edge_keys = edge_keys
+ 
++        # BUG-08：三件套与 --random-trees 分布文件是同一次运行的产物集合，必须在
++        # **写出任何文件之前**统一做覆盖守卫。旧实现先写分布文件、后写三件套，
++        # 于是"三件套已存在 ⇒ 退出码 3"的失败运行仍会留下一个新的分布文件。
++        self._ensure_output_targets()
++
+         # ---- 16.6 --random-trees 随机序参照 ----
+         # 这里比较的是**最终交付序**（局部搜索之后）与随机合法排序，p 值用
+         # (k+1)/(n+1) 校正（Phipson & Smyth 2010）。它是"交付序相对随机拓扑序的
+diff --git a/src/maxtic_next/tree/tree.py b/src/maxtic_next/tree/tree.py
+index 756d600..c1ad475 100644
+--- a/src/maxtic_next/tree/tree.py
++++ b/src/maxtic_next/tree/tree.py
+@@ -197,7 +197,22 @@ class Tree:
+                 t = n
+             elif c == ",":
+                 t += 1
+-            elif c == " ":
++            elif c == "[":
++                # BUG-02：Newick 注释（含 [&R] / [&U] 这类根标记、[&&NHX:...]）
++                # 在**节点之外**出现时必须整段跳过。旧实现没有这一分支，`[`
++                # 落进下面的"叶子名"分支：叶名立即终止于 `[` 而成为空串，
++                # 于是解析出一片空名"幽灵根叶"、全部真实叶子丢失，
++                # 预检假通过、正式运行在建图处 KeyError(-1)。
++                close = first_line.find("]", t + 1)
++                if close < 0:
++                    raise ValueError(
++                        f"畸形 Newick：缺少 ']'（位置 {t + 1}），方括号注释未闭合。"
++                    )
++                t = close + 1
++            elif c in " \t\r":
++                # BUG-14：`(` 后跟 TAB（制表符）时，旧实现只把单个空格当作
++                # 可忽略空白，TAB 会落进叶名分支并把紧随的 `(` 吞进叶名，
++                # 导致括号计数错乱、整棵树解析失败。本节把 TAB / CR 与空格同等对待。
+                 t += 1
+             else:  # 叶子名
+                 id_node += 1
+diff --git a/tests/test_defect_regressions.py b/tests/test_defect_regressions.py
+new file mode 100644
+index 0000000..37f531c
+--- /dev/null
++++ b/tests/test_defect_regressions.py
+@@ -0,0 +1,498 @@
++"""已确认缺陷 BUG-01 ~ BUG-14 的回归测试。
++
++每条用例对应修复报告中的一个缺陷编号，断言的是**用户可见契约**：
++CLI 退出码 / stderr 文案前缀 / 产物文件是否被创建 / 结构化字段，
++而不是实现细节。所有用例都不改动 ``tests/baselines/`` 与
++``tests/data/original_maxitc/`` 对照数据。
++"""
++
++import os
++import subprocess
++import sys
++import tarfile
++
++import pytest
++
++from maxtic_next import api
++from maxtic_next.constraints.adapters.ale import convert_from_ale
++from maxtic_next.dry_run import dry_run_check
++from maxtic_next.io.parsing import read_newick_file
++from maxtic_next.prune import prune_constraints
++
++DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
++TREE = os.path.join(DATA, "minitree.tree")
++CONS = os.path.join(DATA, "Cyano_CUTConstraints.tsv")
++ALE_TREE = os.path.join(DATA, "ale_example", "species.tree")
++ALE_REC = os.path.join(DATA, "ale_example", "rec.uml_rec")
++ALERAX_SPECIES = os.path.join(DATA, "alerax_example", "species.tree")
++ALERAX_RUN = os.path.join(DATA, "alerax_example", "run")
++ALE_TOPO_SPECIES = os.path.join(DATA, "ale_topology_example", "species_a.tree")
++ALE_TOPO_REC = os.path.join(DATA, "ale_topology_example", "fam.uml_rec")
++
++ROOT = os.path.dirname(DATA)
++SRC = os.path.join(ROOT, "src")
++
++
++def _cli(*args):
++    """以子进程跑 CLI，返回 ``CompletedProcess``（真实退出码与 stderr）。"""
++    env = dict(os.environ, PYTHONPATH=SRC)
++    return subprocess.run(
++        [sys.executable, "-m", "maxtic_next", *args],
++        capture_output=True,
++        text=True,
++        env=env,
++    )
++
++
++def _tree_from(path):
++    return read_newick_file(path)
++
++
++def _write(tmp_path, name, text):
++    path = tmp_path / name
++    path.write_text(text, encoding="utf-8")
++    return str(path)
++
++
++# ======================================================================
++# BUG-01 输入路径不存在 / 是目录、输出前缀不可写：退出码 4 + 中文提示
++# ======================================================================
++class TestBug01FileSystemErrors:
++    def test_missing_species_tree_exits_4_with_chinese_message(self, tmp_path):
++        proc = _cli(str(tmp_path / "nope.tree"), CONS, "--no-html")
++        assert proc.returncode == 4, proc.stdout + proc.stderr
++        assert "错误：" in proc.stderr
++        assert "物种树文件不存在" in proc.stderr
++        assert "Traceback" not in proc.stderr
++
++    def test_species_tree_directory_exits_4(self, tmp_path):
++        proc = _cli(str(tmp_path), CONS, "--no-html")
++        assert proc.returncode == 4, proc.stdout + proc.stderr
++        assert "错误：" in proc.stderr
++        assert "是一个目录" in proc.stderr
++        assert "Traceback" not in proc.stderr
++
++    def test_missing_constraints_file_exits_4(self, tmp_path):
++        proc = _cli(TREE, str(tmp_path / "nope.tsv"), "--no-html")
++        assert proc.returncode == 4, proc.stdout + proc.stderr
++        assert "错误：" in proc.stderr
++        assert "约束文件不存在" in proc.stderr
++
++    def test_unwritable_output_prefix_exits_4(self, tmp_path):
++        # 让输出前缀的父目录是一个**普通文件**：创建目录必然失败
++        blocker = tmp_path / "blocked"
++        blocker.write_text("not a directory", encoding="utf-8")
++        proc = _cli(TREE, CONS, "--no-html", "-p", str(blocker / "out"))
++        assert proc.returncode == 4, proc.stdout + proc.stderr
++        assert "错误：" in proc.stderr
++        assert "Traceback" not in proc.stderr
++
++
++# ======================================================================
++# BUG-02 Newick 以 [&R] / [&U] 开头：不得造出空名"幽灵根叶"
++# ======================================================================
++class TestBug02LeadingNewickComment:
++    @pytest.mark.parametrize("marker", ["[&R]", "[&U]"])
++    def test_root_marker_is_skipped_not_parsed_as_leaf(self, tmp_path, marker):
++        newick = open(TREE, encoding="utf-8").read().strip()
++        path = _write(tmp_path, "marked.tree", f"{marker} {newick}\n")
++        tree = read_newick_file(path)
++        original = read_newick_file(TREE)
++        assert tree.get_leaves_names() == original.get_leaves_names()
++        assert sorted(tree.internal_node_labels()) == sorted(original.internal_node_labels())
++        assert "" not in tree.get_leaves_names()
++
++    def test_marked_tree_runs_end_to_end(self, tmp_path):
++        newick = open(TREE, encoding="utf-8").read().strip()
++        path = _write(tmp_path, "rooted.tree", f"[&R] {newick}\n")
++        # 预检不再"假通过"：真正的根标记应在预检里被判为无问题
++        tree = read_newick_file(path)
++        report = dry_run_check(tree, [CONS])
++        assert report["ok"] is True, report["issues"]
++        res = api.rank(
++            path,
++            CONS,
++            seed=42,
++            print_summary=False,
++            html_report=False,
++            output_prefix=str(tmp_path / "out"),
++        )
++        assert res.best_order
++        assert len(res.best_order) == len(tree.internal_node_labels())
++
++    def test_unclosed_bracket_comment_is_reported(self, tmp_path):
++        path = _write(tmp_path, "bad.tree", "[&R ((A:1,B:1)1:1,C:1)2;\n")
++        with pytest.raises(ValueError, match="]"):
++            read_newick_file(path)
++
++
++# ======================================================================
++# BUG-03 无内部节点的树：预检与正式运行口径一致
++# ======================================================================
++class TestBug03NoInternalNodes:
++    @pytest.mark.parametrize("newick", ["A;", "();"])
++    def test_dry_run_reports_error(self, tmp_path, newick):
++        tree = _tree_from(_write(tmp_path, "flat.tree", newick + "\n"))
++        report = dry_run_check(tree, [CONS])
++        assert report["ok"] is False
++        assert any("内部节点" in it["message"] for it in report["issues"])
++        assert all(it["severity"] == "error" for it in report["issues"])
++
++    @pytest.mark.parametrize("newick", ["A;", "();"])
++    def test_real_run_raises_clear_value_error(self, tmp_path, newick):
++        path = _write(tmp_path, "flat.tree", newick + "\n")
++        with pytest.raises(ValueError, match="内部节点"):
++            api.rank(
++                path,
++                CONS,
++                print_summary=False,
++                html_report=False,
++                output_prefix=str(tmp_path / "out"),
++            )
++
++    def test_cli_exit_code_and_message(self, tmp_path):
++        path = _write(tmp_path, "flat.tree", "A;\n")
++        proc = _cli(path, CONS, "--no-html", "-p", str(tmp_path / "out"))
++        assert proc.returncode == 4, proc.stdout + proc.stderr
++        assert "内部节点" in proc.stderr
++        assert "错误：-1" not in proc.stderr
++
++
++# ======================================================================
++# BUG-04 AleRax 输出归档（含 run/ 顶层目录）可直接喂入
++# ======================================================================
++def _make_alerax_archive(dest):
++    with tarfile.open(dest, "w:gz") as tf:
++        tf.add(ALERAX_RUN, arcname="run")
++    return str(dest)
++
++
++class TestBug04AleraxArchive:
++    @pytest.mark.parametrize("tool", ["alerax", "auto"])
++    def test_archive_is_expanded_to_alerax_root(self, tmp_path, tool):
++        archive = _make_alerax_archive(tmp_path / "alerax_out.tar.gz")
++        res = api.rank(
++            ALERAX_SPECIES,
++            [archive],
++            from_tool=tool,
++            print_summary=False,
++            html_report=False,
++            output_prefix=str(tmp_path / f"out_{tool}"),
++        )
++        assert res.best_order
++        assert res.total_weight > 0
++        # 归档被展开（成员活在临时目录里，但展开记录必须留痕）
++        assert archive in res.run_metadata.get("archives_expanded", {})
++
++    def test_expanded_root_contains_reconciliations_summaries(self, tmp_path):
++        from maxtic_next.io.compression import expand_archive_inputs
++
++        archive = _make_alerax_archive(tmp_path / "alerax_out.tar.gz")
++        expanded, _notes = expand_archive_inputs([archive], "alerax")
++        assert len(expanded) == 1
++        assert os.path.isdir(os.path.join(expanded[0], "reconciliations", "summaries"))
++
++
++# ======================================================================
++# BUG-05 --from alerax <目录> --dry-run 不再误报致命错误
++# ======================================================================
++def test_bug05_alerax_directory_dry_run_passes():
++    res = api.rank(
++        ALERAX_SPECIES,
++        [ALERAX_RUN],
++        from_tool="alerax",
++        dry_run=True,
++        print_summary=False,
++        html_report=False,
++    )
++    assert res.run_metadata["dry_run"] is True
++    assert res.run_metadata["dry_run_ok"] is True, res.dry_run_report
++
++
++# ======================================================================
++# BUG-06 -o/--constraints-out 不得静默覆盖既有文件
++# ======================================================================
++class TestBug06ConstraintsOutOverwrite:
++    def test_existing_file_is_refused_without_force(self, tmp_path):
++        out = tmp_path / "existing.csv"
++        out.write_text("PRESERVE\n", encoding="utf-8")
++        with pytest.raises(FileExistsError):
++            api.rank(
++                ALERAX_SPECIES,
++                [ALERAX_RUN],
++                from_tool="alerax",
++                constraints_out=str(out),
++                print_summary=False,
++                html_report=False,
++            )
++        assert out.read_text(encoding="utf-8") == "PRESERVE\n"
++
++    def test_force_allows_overwrite(self, tmp_path):
++        out = tmp_path / "existing.csv"
++        out.write_text("PRESERVE\n", encoding="utf-8")
++        api.rank(
++            ALERAX_SPECIES,
++            [ALERAX_RUN],
++            from_tool="alerax",
++            constraints_out=str(out),
++            force=True,
++            print_summary=False,
++            html_report=False,
++        )
++        assert out.read_text(encoding="utf-8").startswith("#family")
++
++    def test_cli_exits_3(self, tmp_path):
++        out = tmp_path / "existing.csv"
++        out.write_text("PRESERVE\n", encoding="utf-8")
++        proc = _cli(
++            ALERAX_SPECIES,
++            ALERAX_RUN,
++            "--from",
++            "alerax",
++            "-o",
++            str(out),
++            "--no-html",
++        )
++        assert proc.returncode == 3, proc.stdout + proc.stderr
++        assert "--force" in proc.stderr
++        assert out.read_text(encoding="utf-8") == "PRESERVE\n"
++
++
++# ======================================================================
++# BUG-07 --min-transfer-distance 被忽略：正式运行不得静默成功
++# ======================================================================
++class TestBug07MinTransferDistanceIgnored:
++    def test_real_run_fails_with_clear_error(self, tmp_path):
++        with pytest.raises(ValueError, match="被忽略"):
++            api.rank(
++                TREE,
++                CONS,
++                min_transfer_distance=3.0,
++                print_summary=False,
++                html_report=False,
++                output_prefix=str(tmp_path / "out"),
++            )
++
++    def test_dry_run_and_real_run_agree_on_failure(self, tmp_path):
++        tree = _tree_from(TREE)
++        report = dry_run_check(tree, [CONS], min_transfer_distance=3.0)
++        assert report["ok"] is False
++        proc = _cli(TREE, CONS, "--d", "3", "--no-html", "-p", str(tmp_path / "out"))
++        assert proc.returncode == 4, proc.stdout + proc.stderr
++        # stdout 仍是可机读摘要，不得混入 ERROR: 行
++        assert "ERROR:" not in proc.stdout
++
++    def test_partial_distance_columns_still_warn_only(self, tmp_path):
++        """只有部分约束带距离列时，删除确实发生了：仍按 warning 处理，不中止。"""
++        cons = _write(tmp_path, "mixed.tsv", "61 62 10.0 5.0\n61 67 20.0 0.5\n62 45 30.0\n")
++        res = api.rank(
++            TREE,
++            cons,
++            min_transfer_distance=3.0,
++            print_summary=False,
++            html_report=False,
++            output_prefix=str(tmp_path / "out"),
++        )
++        assert res.best_order
++
++
++# ======================================================================
++# BUG-08 --random-trees 分布文件纳入产物事务
++# ======================================================================
++class TestBug08RandomDistTransaction:
++    def test_failed_run_does_not_create_distribution_file(self, tmp_path):
++        prefix = str(tmp_path / "out")
++        # 只让三件套中的第一个"已存在"，运行应以 FileExistsError 中止
++        open(prefix + ".mt.informative.tsv", "w", encoding="utf-8").write("keep me\n")
++        with pytest.raises(FileExistsError):
++            api.rank(
++                TREE,
++                CONS,
++                seed=42,
++                random_trees=5,
++                print_summary=False,
++                html_report=False,
++                output_prefix=prefix,
++            )
++        assert not os.path.exists(prefix + ".mt.random_dist.tsv")
++
++    def test_existing_distribution_file_blocks_before_any_write(self, tmp_path):
++        prefix = str(tmp_path / "out")
++        open(prefix + ".mt.random_dist.tsv", "w", encoding="utf-8").write("keep me\n")
++        with pytest.raises(FileExistsError):
++            api.rank(
++                TREE,
++                CONS,
++                seed=42,
++                random_trees=5,
++                print_summary=False,
++                html_report=False,
++                output_prefix=prefix,
++            )
++        assert not os.path.exists(prefix + ".mt.informative.tsv")
++        assert not os.path.exists(prefix + ".mt.conflicts.tsv")
++        assert not os.path.exists(prefix + ".mt.partial_order.tsv")
++
++
++# ======================================================================
++# BUG-09 --target-clade 传叶子标签：显式拒绝，不再静默得到空集
++# ======================================================================
++class TestBug09TargetCladeLeaf:
++    def test_prune_rejects_leaf_label(self):
++        tree = _tree_from(TREE)
++        with pytest.raises(ValueError, match="叶子"):
++            prune_constraints(tree, api.build_constraints(CONS), "CYAP8")
++
++    def test_dry_run_reports_error(self, tmp_path):
++        tree = _tree_from(TREE)
++        report = dry_run_check(tree, [CONS], target_clade="CYAP8")
++        assert report["ok"] is False
++        assert any("叶子" in it["message"] for it in report["issues"])
++
++    def test_real_run_fails(self, tmp_path):
++        with pytest.raises(ValueError, match="叶子"):
++            api.rank(
++                TREE,
++                CONS,
++                target_clade="CYAP8",
++                print_summary=False,
++                html_report=False,
++                output_prefix=str(tmp_path / "out"),
++            )
++
++
++# ======================================================================
++# BUG-10 --target-clade-ancestor-map 单独使用：显式拒绝
++# ======================================================================
++def test_bug10_ancestor_map_without_target_clade_is_rejected(tmp_path):
++    with pytest.raises(ValueError, match="target-clade"):
++        api.rank(
++            TREE,
++            CONS,
++            ancestor_map=True,
++            print_summary=False,
++            html_report=False,
++            output_prefix=str(tmp_path / "out"),
++        )
++    proc = _cli(TREE, CONS, "--target-clade-ancestor-map", "--no-html")
++    assert proc.returncode == 4, proc.stdout + proc.stderr
++    assert "target-clade" in proc.stderr
++
++
++# ======================================================================
++# BUG-11 KeyError 消息不得再套一层引号
++# ======================================================================
++def test_bug11_keyerror_message_has_no_extra_quotes(tmp_path):
++    proc = _cli(TREE, CONS, "--target-clade", "NOPE", "--no-html")
++    assert proc.returncode == 4, proc.stdout + proc.stderr
++    assert '错误："' not in proc.stderr
++    assert "错误：--target-clade" in proc.stderr
++    assert proc.stderr.count("NOPE") == 1
++
++
++# ======================================================================
++# BUG-12 ALE 文件级缓存：JSON + 严格校验，坏条目只当未命中
++# ======================================================================
++class TestBug12AleCache:
++    def _convert(self, cache_dir):
++        species = _tree_from(ALE_TOPO_SPECIES)
++        return convert_from_ale(
++            species, [ALE_TOPO_REC], min_family_size=0, cache_dir=cache_dir, quiet=True
++        )
++
++    def test_cache_is_json_and_round_trips(self, tmp_path):
++        cache = str(tmp_path / "cache")
++        first = self._convert(cache)
++        files = os.listdir(cache)
++        assert files and all(name.endswith(".json") for name in files)
++        second = self._convert(cache)
++        assert sorted(c.to_edge_key() for c in first.constraints) == sorted(
++            c.to_edge_key() for c in second.constraints
++        )
++
++    @pytest.mark.parametrize(
++        "payload",
++        [
++            '["a", "b"]',
++            '{"x": 1, "y": 2, "z": 3, "w": 4, "v": 5, "u": 6}',
++            "[[1], [2], 3, 4, 5, 6]",
++            "{not json",
++        ],
++    )
++    def test_malformed_cache_entry_is_ignored(self, tmp_path, payload):
++        cache = str(tmp_path / "cache")
++        expected = self._convert(cache)
++        cache_file = os.path.join(cache, os.listdir(cache)[0])
++        with open(cache_file, "w", encoding="utf-8") as fh:
++            fh.write(payload)
++        # 坏条目必须只意味着"重新解析"，而不是 IndexError / KeyError 崩溃
++        got = self._convert(cache)
++        assert sorted(c.to_edge_key() for c in got.constraints) == sorted(
++            c.to_edge_key() for c in expected.constraints
++        )
++
++    def test_legacy_pickle_entry_is_never_read(self, tmp_path):
++        """目录里残留的旧 ``.pkl`` 条目不得被反序列化，也不影响解析结果。"""
++        import pickle
++
++        cache = tmp_path / "cache"
++        cache.mkdir()
++        (cache / "deadbeef.pkl").write_bytes(pickle.dumps({"61,62": 999}))
++        got = self._convert(str(cache))
++        assert got.constraints  # 仍从真实文件解析出约束
++
++
++# ======================================================================
++# BUG-13 --from-ale 与 --from 同时给出：显式冲突
++# ======================================================================
++class TestBug13ConflictingAdapterOptions:
++    def test_conflict_is_rejected(self):
++        with pytest.raises(ValueError, match="冲突"):
++            api.rank(
++                ALE_TREE,
++                ALE_REC,
++                from_ale=True,
++                from_tool="ranger",
++                print_summary=False,
++                html_report=False,
++            )
++
++    def test_equivalent_ale_spelling_is_allowed(self, tmp_path):
++        res = api.rank(
++            ALE_TREE,
++            ALE_REC,
++            from_ale=True,
++            from_tool="ale",
++            print_summary=False,
++            html_report=False,
++            constraints_out=str(tmp_path / "cons.csv"),
++        )
++        assert res.best_order == []
++
++    def test_cli_exit_code(self):
++        proc = _cli(ALE_TREE, ALE_REC, "--from-ale", "--from", "ranger", "--no-html")
++        assert proc.returncode == 4, proc.stdout + proc.stderr
++        assert "冲突" in proc.stderr
++
++
++# ======================================================================
++# BUG-14 `(` 后跟 TAB：TAB 与空格同等对待
++# ======================================================================
++class TestBug14TabAfterOpenParen:
++    def test_tab_before_subtree_is_whitespace(self, tmp_path):
++        path = _write(tmp_path, "tab.tree", "(\t(A:1,B:1)1:1,C:1)2;\n")
++        tree = _tree_from(path)
++        assert sorted(tree.get_leaves_names()) == ["A", "B", "C"]
++        assert sorted(tree.internal_node_labels()) == ["1", "2"]
++
++    def test_tab_after_comma_and_leading_tab(self, tmp_path):
++        for newick in ("((A:1,B:1)1:1,\tC:1)2;", "\t((A:1,B:1)1:1,C:1)2;"):
++            tree = _tree_from(_write(tmp_path, "tab2.tree", newick + "\n"))
++            assert sorted(tree.get_leaves_names()) == ["A", "B", "C"]
++
++    def test_minitree_with_tab_still_matches(self, tmp_path):
++        newick = open(TREE, encoding="utf-8").read().strip().replace("(", "(\t", 1)
++        tree = _tree_from(_write(tmp_path, "tab3.tree", newick + "\n"))
++        original = read_newick_file(TREE)
++        assert tree.get_leaves_names() == original.get_leaves_names()
++        assert sorted(tree.internal_node_labels()) == sorted(original.internal_node_labels())
