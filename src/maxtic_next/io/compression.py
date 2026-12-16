@@ -361,6 +361,24 @@ def _archive_stem(path: str) -> str:
     return stem or "members"
 
 
+def _alerax_archive_root(members: Sequence[str]) -> Optional[str]:
+    """从解包出的成员路径推断 **AleRax 输出根目录**（含 ``reconciliations/summaries``）。
+
+    BUG-04：归档成员常带一层顶层目录（``run/reconciliations/summaries/...``）。
+    旧实现把"解包目标根"当成 AleRax 输出根返回，适配器再在其下找
+    ``reconciliations/summaries`` 自然找不到（手工解包后指向 ``run/`` 却正常）。
+    这里按成员路径里 ``reconciliations/summaries/`` 之前的目录切出真正的根。
+    """
+    marker = "reconciliations/summaries/"
+    for member in members:
+        norm = member.replace(os.sep, "/")
+        idx = norm.find(marker)
+        if idx >= 0:
+            base = norm[:idx].rstrip("/")
+            return base.replace("/", os.sep) if base else None
+    return None
+
+
 def expand_archive_inputs(
     paths: Sequence[str], tool: Optional[str] = None
 ) -> Tuple[List[str], Dict[str, List[str]]]:
@@ -401,10 +419,11 @@ def expand_archive_inputs(
         if not members:
             out.append(p)  # 空归档：交给读取层给出清晰报错，不静默丢输入
             continue
-        if tool in ("alerax", "auto") and any(
-            "reconciliations/summaries" in m.replace(os.sep, "/") for m in members
-        ):
-            expanded: List[str] = [root]
+        if tool in ("alerax", "auto"):
+            # AleRax 的输入是**目录约定**：返回含 reconciliations/summaries 的
+            # 真实输出根，而不是解包目标根（后者可能多一层归档顶层目录）。
+            alerax_root = _alerax_archive_root(members)
+            expanded = [alerax_root] if alerax_root is not None else members
         else:
             expanded = members
         archives[p] = expanded

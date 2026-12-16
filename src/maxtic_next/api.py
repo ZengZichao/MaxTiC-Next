@@ -255,6 +255,23 @@ def rank(
         local_search_stop_strategy=local_search_stop_strategy,
     )
 
+    # ---- 选项组合的语义冲突：显式拒绝，不静默择一 ----
+    # BUG-13：--from-ale 与 --from <tool> 同时给出时，旧实现按"from_tool 优先"
+    # 静默择一，另一条被无声丢弃（用户可能对 --from ranger 的拼写很确信）。
+    if from_ale and from_tool and from_tool != "ale":
+        raise ValueError(
+            f"--from-ale 与 --from {from_tool} 同时给出，两条输入口径冲突。"
+            "--from-ale 等价于 --from ale；请只保留一个（若确实要按 ALE 解析，"
+            "用 --from ale 或 --from-ale 之一即可）。"
+        )
+    # BUG-10：祖先映射规则只在目标类群剪裁内部生效，单独给出时旧实现静默无效。
+    if ancestor_map and target_clade is None:
+        raise ValueError(
+            "--target-clade-ancestor-map 需要配合 --target-clade 使用："
+            "该规则只决定「外部祖先如何映射到根」，没有目标类群时不会剪裁任何约束，"
+            "单独给出等于没写。请同时给出 --target-clade <内部节点标签>，或去掉该选项。"
+        )
+
     # 规范化约束路径为列表
     if isinstance(constraints_path, (list, tuple)):
         cons_list = [str(p) for p in constraints_path]
@@ -281,6 +298,15 @@ def rank(
         raise ValueError(
             "constraints_out/-o 仅在适配器模式（--from <tool> / --from-ale）下有效；"
             "文本约束模式请直接使用输入文件（已是统一格式）。"
+        )
+    if constraints_out is not None and not force and os.path.exists(constraints_out):
+        # BUG-06：-o/--constraints-out 过去由适配器直接 open(..., "w")，
+        # 绕过三件套的覆盖守卫，静默覆盖用户既有文件（也不返回退出码 3）。
+        # 这里与 io.output 的覆盖守卫同口径：既有文件必须显式 --force。
+        raise FileExistsError(
+            f"输出文件已存在：{constraints_out}\n"
+            "为避免静默覆盖既有结果，已中止。请改用其它 -o/--constraints-out 路径，"
+            "或加 --force 显式覆盖。"
         )
 
     # ---- 预检（可选插入点，早于正式排序）----

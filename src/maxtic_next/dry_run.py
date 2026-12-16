@@ -48,7 +48,16 @@ def _check_species_tree(tree: Tree, issues: List[Dict]) -> None:
             }
         )
     if not internal:
-        issues.append({"severity": "warning", "message": "物种树没有内部节点，排序无意义。"})
+        # BUG-03：旧实现只给 warning（预检 exit 0），而正式运行在建图阶段
+        # KeyError(-1) 后报 `错误：-1`。无内部节点 ⇒ 没有任何可排序的对象，
+        # 一律按 error 处理，使预检与正式运行的判定口径一致。
+        issues.append(
+            {
+                "severity": "error",
+                "message": "物种树没有内部节点（例如 'A;'、'();'），没有可排序的节点，"
+                "排序无意义。请提供含内部节点的物种树（如 '((A:1,B:1)1:1,C:1)2;'）。",
+            }
+        )
     # ：重复叶子名会让节点标识塌缩
     dup_leaves = tree.duplicate_leaf_names()
     if dup_leaves:
@@ -93,7 +102,7 @@ def _check_target_clade(tree: Tree, target_clade: Optional[str], issues: List[Di
     if target_clade is None:
         return
     try:
-        tree.label_to_node_id(target_clade)
+        target_id = tree.label_to_node_id(target_clade)
     except KeyError:
         issues.append(
             {
@@ -101,6 +110,17 @@ def _check_target_clade(tree: Tree, target_clade: Optional[str], issues: List[Di
                 "message": f"--target-clade 指定的节点 {target_clade!r} 不在物种树中"
                 f"（预检阶段拦截，避免正式运行 KeyError）。"
                 f"请检查标签是否为物种树内部节点的 bootstrap 标签。",
+            }
+        )
+        return
+    if tree.is_leaf(target_id):
+        # BUG-09：叶子不是"类群根"，以叶子为类群只会把全部约束剪掉、静默得到空集。
+        issues.append(
+            {
+                "severity": "error",
+                "message": f"--target-clade 指定的标签 {target_clade!r} 是**叶子**，"
+                "不是类群根。目标类群根必须是内部节点的 bootstrap 标签，"
+                "否则剪裁会把所有约束丢掉、静默得到一个空约束集。",
             }
         )
 
@@ -179,6 +199,11 @@ def _check_ale_files(rec_files: List[str], issues: List[Dict]) -> None:
             issues.append(
                 {"severity": "error", "message": f"上游输出文件（.uml_rec 等）不存在：{f}"}
             )
+            continue
+        if os.path.isdir(f):
+            # BUG-05：AleRax 的输入本来就是**目录**（reconciliations/summaries/），
+            # 旧实现无条件 open() 一个目录并抛出 IsADirectoryError，把它报成致命错误，
+            # 而正式运行同一输入是正常的。目录的内容由下方真实转换校验。
             continue
         try:
             with open_text(f, encoding="utf-8-sig") as fh:
