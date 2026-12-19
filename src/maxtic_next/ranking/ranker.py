@@ -62,6 +62,7 @@ from maxtic_next.config import (
 from maxtic_next.constraints.constraint import ConstraintSet
 from maxtic_next.io.output import (
     begin_output_run,
+    ensure_outputs_available,
     format_summary,
     write_aux_file,
     write_three_files,
@@ -575,6 +576,22 @@ class Ranker:
                 "(3) 使用支持多歧的下游工具。"
             )
 
+    def _ensure_output_targets(self) -> None:
+        """在写出任何产物之前，统一检查本次运行的全部产物目标（BUG-08）。
+
+        产物集合 = 三件套（始终）+ ``--random-trees`` 分布文件（仅该选项开启时）。
+        HTML 报告仍按原语义"降级不失败"（见 ``write_html_report``），故不在此列。
+        """
+        suf_filtered, suf_conflicting, suf_partial, suf_dist = OUTPUT_SUFFIXES[self.output_style]
+        targets = [
+            self.output_prefix + suf_filtered,
+            self.output_prefix + suf_conflicting,
+            self.output_prefix + suf_partial,
+        ]
+        if self.random_trees > 0:
+            targets.append(self.output_prefix + suf_dist)
+        ensure_outputs_available(targets, force=self.force)
+
     def _assert_unique_leaf_names(self, tree: Tree) -> None:
         """叶子名必须唯一。
 
@@ -708,6 +725,14 @@ class Ranker:
 
         # 守卫：内部节点标签唯一性强制校验（主流程，非可选）
         # 重复或空标签会导致 label_to_id 字典键塌缩 → graph 建图自环 → 死循环或静默丢节点
+        if not internal_nodes:
+            # BUG-03：无内部节点的树（'A;'、'();'）过去一路走到"把叶子的父节点
+            # 当作内部标签"那一步，抛 KeyError(-1)，用户只看到 `错误：-1`。
+            # 这里提前给出可操作的说明（与 dry_run 的 error 级判定同口径）。
+            raise ValueError(
+                "物种树没有内部节点（例如 'A;'、'();'），没有可排序的节点。"
+                "请提供含内部节点的物种树（如 '((A:1,B:1)1:1,C:1)2;'）。"
+            )
         if len(internal_nodes) != len(set(internal_nodes)):
             dup = [x for x in internal_nodes if internal_nodes.count(x) > 1]
             raise ValueError(
@@ -746,19 +771,20 @@ class Ranker:
         n_self_loops = int(distance_report.get("self_loops_dropped", 0))
         if self.min_transfer_distance > 0 and bool(distance_report.get("ignored")):
             if n_without_col and n_without_col == n_before:
-                warnings.append(
-                    f"ERROR: --min-transfer-distance={self.min_transfer_distance} "
-                    f"被忽略（{n_without_col}/{n_before} 条约束不含 phylogenetic "
-                    f"distance 列，无距离列的约束一律保留，即本次运行一条也没按距离"
-                    f"删除）。与 --dry-run 报告同口径：这是 error 级，因为用户要求了"
-                    "过滤、却没有得到过滤。需要按距离过滤请提供 4 列（空格格式）或"
-                    "5 列（ALE 逗号格式）输入；不需要请去掉该选项。"
+                # BUG-07：旧实现把这条"error 级"问题写进 warnings，于是它随摘要
+                # 打到 **stdout**（污染可机读摘要）且退出码仍是 0——与 --dry-run
+                # 的 exit 1 口径相反，用户以为过滤生效了。这里真正中止运行。
+                raise ValueError(
+                    f"--min-transfer-distance={self.min_transfer_distance} 被忽略："
+                    f"{n_without_col}/{n_before} 条约束不含 phylogenetic distance 列"
+                    "（4 列空格格式 / 5 列 ALE 逗号格式），而无距离列的约束一律保留，"
+                    "即本次运行不会按距离删除任何约束。若确需按距离过滤，请补充距离列；"
+                    "若不需要，请去掉 --min-transfer-distance。"
                 )
-            else:
-                warnings.append(
-                    f"WARNING: --min-transfer-distance={self.min_transfer_distance} "
-                    f"未删除任何约束（{n_kept}/{n_before} 条距离均大于该阈值）。"
-                )
+            warnings.append(
+                f"WARNING: --min-transfer-distance={self.min_transfer_distance} "
+                f"未删除任何约束（{n_kept}/{n_before} 条距离均大于该阈值）。"
+            )
         elif n_dropped:
             warnings.append(
                 f"NOTE: --min-transfer-distance={self.min_transfer_distance} 丢弃 "
@@ -1088,6 +1114,11 @@ class Ranker:
         # 16.5 持久化边结构，供后续可选模块（MCMC）复用
         self.edge = edge
         self.edge_keys = edge_keys
+
+        # BUG-08：三件套与 --random-trees 分布文件是同一次运行的产物集合，必须在
+        # **写出任何文件之前**统一做覆盖守卫。旧实现先写分布文件、后写三件套，
+        # 于是"三件套已存在 ⇒ 退出码 3"的失败运行仍会留下一个新的分布文件。
+        self._ensure_output_targets()
 
         # ---- 16.6 --random-trees 随机序参照 ----
         # 这里比较的是**最终交付序**（局部搜索之后）与随机合法排序，p 值用

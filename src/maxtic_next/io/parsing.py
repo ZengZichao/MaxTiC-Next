@@ -14,6 +14,7 @@
 """
 
 import math
+import os
 from typing import List
 
 from maxtic_next.constraints.constraint import ConstraintSet
@@ -153,6 +154,24 @@ def validate_constraint_set(cset: ConstraintSet, origin: str = "constraints") ->
             )
 
 
+def _require_input_file(path: str, what: str) -> None:
+    """在打开前校验输入路径：必须是存在的**文件**（BUG-01）。
+
+    旧实现在这里直接 `open()`，于是"路径不存在 / 传了目录"表现为
+    ``FileNotFoundError`` / ``IsADirectoryError`` 的裸 traceback（CLI 退出码 1），
+    而不是带 ``错误：`` 前缀的中文提示与退出码 4。此处把两类最常见的手误
+    转成 :class:`ValueError`（CLI 统一按退出码 4 处理）。
+    """
+    if os.path.isdir(path):
+        raise ValueError(
+            f"{what} {path} 是一个目录，需要一个文件路径。\n"
+            "  说明：目录输入只对 --from alerax 的 AleRax 输出目录有意义；"
+            "其余场景请指向具体的约束文件 / Newick 文件。"
+        )
+    if not os.path.exists(path):
+        raise ValueError(f"{what}不存在：{path}。请检查路径拼写（或先用 ls 确认文件存在）。")
+
+
 def read_newick_file(path: str) -> Tree:
     """读取 Newick 文件并解析为 ``Tree``。
 
@@ -160,6 +179,7 @@ def read_newick_file(path: str) -> Tree:
     ：折行书写的 Newick 在真实数据中常见，故此处把整份文件拼接为一条
     序列后再解析；空文件给出清晰错误而非 ``IndexError``。
     """
+    _require_input_file(path, "物种树文件")
     lines = _read_text_lines(path)
     seq = "".join(line.strip() for line in lines).strip()
     if not seq:
@@ -181,6 +201,7 @@ def read_constraints_file(path: str) -> ConstraintSet:
     注：按距离过滤由 ``ConstraintSet.filter_by_distance`` 在排序阶段执行，
     不在此处发生；解析层不接收任何过滤参数。
     """
+    _require_input_file(path, "约束文件")
     lines = [_strip_inline(ln) for ln in _read_text_lines(path)]
     validate_constraint_lines(lines, path)
     try:
