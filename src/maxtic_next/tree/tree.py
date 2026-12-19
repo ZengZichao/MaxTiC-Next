@@ -205,9 +205,7 @@ class Tree:
                 # 预检假通过、正式运行在建图处 KeyError(-1)。
                 close = first_line.find("]", t + 1)
                 if close < 0:
-                    raise ValueError(
-                        f"畸形 Newick：缺少 ']'（位置 {t + 1}），方括号注释未闭合。"
-                    )
+                    raise ValueError(f"畸形 Newick：缺少 ']'（位置 {t + 1}），方括号注释未闭合。")
                 t = close + 1
             elif c in " \t\r":
                 # BUG-14：`(` 后跟 TAB（制表符）时，旧实现只把单个空格当作
