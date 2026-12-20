@@ -202,7 +202,7 @@ DSL2 structure:
 
 `workflows/envs/maxtic_next.yaml` defines the conda environment (named `MaxTiC-Next`), for
 Snakemake's `conda:` directive (`use_conda: true`) or manual creation. PyPI provides 0.1.1,
-0.2.0, 0.2.1 and 0.3.0. The environment only declares the interpreter and third-party dependencies,
+0.2.0, 0.2.1, 0.3.0 and 0.3.1. The environment only declares the interpreter and third-party dependencies,
 so install the package separately (`<REPO_ROOT>` is the repository root):
 
 ```bash

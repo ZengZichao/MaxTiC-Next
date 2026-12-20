@@ -12,11 +12,12 @@ authors:
     orcid: https://orcid.org/0000-0001-8715-1386
 repository-code: https://github.com/ZengZichao/MaxTiC-Next
 url: https://github.com/ZengZichao/MaxTiC-Next
-version: 0.3.0
-date-released: 2026-12-09
+version: 0.3.1
+date-released: 2026-12-20
 license: CECILL-2.1
 identifiers:
-  # v0.3.0 版本 DOI；concept DOI 始终解析到最新归档版本。
+  # v0.3.0 版本 DOI（论文评估版本；0.3.1 为缺陷修复版，未另行铸造新 DOI）；
+  # concept DOI 始终解析到最新归档版本。
   - type: doi
     value: 10.5281/zenodo.25008097
     description: Version DOI for v0.3.0
