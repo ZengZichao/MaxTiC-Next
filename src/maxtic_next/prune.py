@@ -67,10 +67,20 @@ def prune_constraints(
 
     Raises:
         KeyError: 当 ``target_clade`` 不是物种树中的有效标签时。
+        ValueError: 当 ``target_clade`` 指到**叶子**时（叶子不是类群根，
+            旧实现会把全部约束剪掉、静默得到空集）。
     """
     target_id = _label_to_id(tree, target_clade)
     if target_id is None:
         raise KeyError(f"--target-clade 指定的节点 {target_clade!r} 不在物种树中")
+    if tree.is_leaf(target_id):
+        # BUG-09：旧实现接受叶子标签，但"以叶子为根的子树"只含它自己，
+        # 于是所有约束都被当作跨类群丢弃，静默产出空约束集（0 总权重的
+        # 平凡最优序），用户看不出是自己传错了标签。此处显式拒绝。
+        raise ValueError(
+            f"--target-clade 指定的标签 {target_clade!r} 是叶子，不是类群根。"
+            "目标类群根必须是内部节点的 bootstrap 标签（叶子的祖先节点）。"
+        )
     root_label = tree.get_bootstrap(tree.get_root())
 
     kept: ConstraintSet = ConstraintSet()

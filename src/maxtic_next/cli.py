@@ -627,8 +627,21 @@ def main(argv: Optional[List[str]] = None) -> None:
     except FileExistsError as exc:
         sys.stderr.write(f"{exc}\n")
         sys.exit(3)
+    except OSError as exc:
+        # BUG-01：输入路径不存在/是目录、输出前缀的父目录不可写等文件系统错误，
+        # 旧实现不在本处捕获，直接抛裸 traceback 并以退出码 1 结束。契约是退出码 4
+        # 加带 `错误：` 前缀的中文提示（输入路径本身的问题由 io 层给出更具体的信息）。
+        sys.stderr.write(
+            f"错误：{exc}\n"
+            "  提示：请检查输入路径是否存在且可读、是否误把目录当成文件；"
+            "以及 -p/--output-prefix 的父目录是否存在且可写。\n"
+        )
+        sys.exit(4)
     except (ValueError, KeyError, RecursionError) as exc:
-        sys.stderr.write(f"错误：{exc}\n")
+        # BUG-11：KeyError 的 str() 会给整条消息再套一层引号（错误："…"），
+        # 用户看到的是多余引号。单个字符串参数时直接取原文。
+        message = exc.args[0] if isinstance(exc, KeyError) and len(exc.args) == 1 else exc
+        sys.stderr.write(f"错误：{message}\n")
         sys.exit(4)
 
     # 预检（dry-run）退出码：只取结构化 ok 字段。

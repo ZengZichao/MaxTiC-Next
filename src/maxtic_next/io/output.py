@@ -193,13 +193,34 @@ def write_three_files(
     return informative_file, conflicting_file, partial_file
 
 
+def ensure_outputs_available(paths: Iterable[str], force: bool = False) -> None:
+    """在**写出任何产物之前**统一做覆盖守卫（BUG-08）。
+
+    三件套、``--random-trees`` 分布文件属于同一次运行的产物集合：旧实现先写
+    分布文件、后写三件套，于是"三件套已存在 ⇒ 退出码 3"的失败运行仍会留下
+    一个新的分布文件。调用方应在产生任何写入前先调用本函数，让失败运行
+    **零新建产物**。
+
+    Raises:
+        FileExistsError: 任一目标已存在、非本次运行写出、且未给 ``force``。
+    """
+    for path in paths:
+        _ensure_not_overwritten(path, force)
+
+
 def write_aux_file(path: str, lines: Iterable[str], force: bool = False) -> str:
     """原子写入一个辅助产物（如 ``--random-trees`` 的能量/相似度分布）。"""
     _atomic_dump(path, lines, force=force)
     return path
 
 
-__all__ = ["write_three_files", "write_aux_file", "write_text_file_atomic", "format_summary"]
+__all__ = [
+    "ensure_outputs_available",
+    "write_three_files",
+    "write_aux_file",
+    "write_text_file_atomic",
+    "format_summary",
+]
 
 
 def _g(x: float) -> str:
