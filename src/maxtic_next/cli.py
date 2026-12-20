@@ -141,7 +141,12 @@ def _unit_interval(name: str):
 
 
 def _mcmc_temperature(raw: str) -> float:
-    """argparse type：``auto``（默认，哨兵 0.0）或正温度。"""
+    """argparse type：``auto``（默认，哨兵 0.0）或正温度。
+
+    D-3（原 Q-03）：CLI **不接受** ``0`` 作为 ``auto`` 的别名。API 的
+    ``mcmc_temperature=0.0`` 仍是 auto 哨兵（向后兼容），但命令行上的 ``0``
+    容易被读成"零温 / 无穷选择压力"，因此拒绝并明确提示写 ``auto``。
+    """
     if raw.strip().lower() in ("auto", ""):
         return MCMC_TEMPERATURE_AUTO
     try:
@@ -149,9 +154,13 @@ def _mcmc_temperature(raw: str) -> float:
     except (TypeError, ValueError):
         raise argparse.ArgumentTypeError(
             f"--mcmc-temperature 需为 'auto' 或正数，收到 {raw!r}"
+            "（0 不是 auto 的别名；要自动温度请写 'auto'）"
         ) from None
     if math.isnan(val) or math.isinf(val) or val <= 0:
-        raise argparse.ArgumentTypeError(f"--mcmc-temperature 需为 'auto' 或正数，收到 {raw!r}")
+        raise argparse.ArgumentTypeError(
+            f"--mcmc-temperature 需为 'auto' 或正数，收到 {raw!r}"
+            "（0 不是 auto 的别名；要自动温度请写 'auto'）"
+        )
     return val
 
 
@@ -378,7 +387,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=MCMC_TEMPERATURE_AUTO,
         help="MCMC Boltzmann 温度：'auto'（默认）表示 "
         "max(总权重,1)/100，有效值会打印并记入 run_metadata；"
-        "也可给出正数以固定温度运行",
+        "也可给出正数以固定温度运行。0 不是 auto 的别名——自动温度请写 'auto'"
+        "（API 的 mcmc_temperature=0.0 仍为 auto 哨兵）",
     )
     parser.add_argument(
         "--mcmc-burn-in",
@@ -546,7 +556,8 @@ Core options (defaults in parentheses):
   --no-html                               suppress the interactive HTML report
   --lang {zh,en} (zh)                     HTML report language
   --mcmc / --mcmc-iters N (1000)          optional, preliminary MH sampler
-  --mcmc-temperature auto|FLOAT            Boltzmann temperature (auto = total/100)
+  --mcmc-temperature auto|FLOAT            Boltzmann temperature (auto = total/100;
+                                           0 is NOT an alias for auto)
   --incremental / --no-incremental        incremental scoring (on by default)
   --checkpoint FILE / --checkpoint-interval SECONDS
   -p, --output-prefix PREFIX              output prefix (default: first constraint file)

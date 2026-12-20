@@ -267,7 +267,7 @@ original 'to itself' statistic"*.) In other words, whether `to itself` is non-ze
 |--------|---------------|---------|-------|
 | `--mcmc` | — | off | Reversible Metropolis–Hastings sampling over linear extensions compatible with the species-tree topology. **Note: this chain has not passed convergence diagnostics; its samples must not be treated as posterior samples** |
 | `--mcmc-iters` | int > 0 | `1000` | Number of MH chain steps |
-| `--mcmc-temperature` | `auto` or float > 0 | **`auto`** | Boltzmann temperature. `auto` = `max(total weight, 1) / 100`; the effective value is printed and recorded in `run_metadata["params"]`. A positive number fixes the temperature |
+| `--mcmc-temperature` | `auto` or float > 0 | **`auto`** | Boltzmann temperature. `auto` = `max(total weight, 1) / 100`; the effective value is printed and recorded in `run_metadata["params"]`. A positive number fixes the temperature. **`0` is NOT an alias for `auto`** (it is rejected with exit code 2): write `auto` for the automatic temperature; the API sentinel `mcmc_temperature=0.0` still means `auto` |
 | `--mcmc-burn-in` | int ≥ 0 | **50%** of `iters` | Burn-in steps: advance the chain without collecting |
 | `--mcmc-thin` | int > 0 | `max(1, iters // 100)` | Thinning interval, to reduce autocorrelation between retained samples |
 | `--near-optimal-top-k` | int ≥ 1 | `50` | **Support-set cap of the near-optimal collector**: how many **deduplicated** near-optimal orders the robustness/sensitivity summary may consider (API `top_k`, see 3.6b). Meaningful only with `--ls > 0` |

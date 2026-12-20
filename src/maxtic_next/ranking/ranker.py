@@ -577,10 +577,15 @@ class Ranker:
             )
 
     def _ensure_output_targets(self) -> None:
-        """在写出任何产物之前，统一检查本次运行的全部产物目标（BUG-08）。
+        """在**任何计算与写出之前**统一检查本次运行的全部产物目标。
 
         产物集合 = 三件套（始终）+ ``--random-trees`` 分布文件（仅该选项开启时）。
         HTML 报告仍按原语义"降级不失败"（见 ``write_html_report``），故不在此列。
+
+        调用点：``_run_impl`` 第 0 步（输入守卫之后）。BUG-08 要求它先于一切写入，
+        Q-06 进一步要求它先于一切**计算**：否则 `-p` 复用既有前缀时，局部搜索
+        （``--ls`` 可达数分钟）与随机树采样都会白跑，最后才抛 ``FileExistsError``。
+        本函数只读文件系统，不改变任何结果。
         """
         suf_filtered, suf_conflicting, suf_partial, suf_dist = OUTPUT_SUFFIXES[self.output_style]
         targets = [
@@ -710,6 +715,11 @@ class Ranker:
         validate_constraint_set(self.cset, origin=self.constraint_file)
         self._assert_binary_tree(self.tree)
         self._assert_unique_leaf_names(self.tree)
+
+        # Q-06：产物覆盖守卫必须**先于任何计算**。旧位置在局部搜索 / 随机树采样
+        # 之后（原 16.5），`-p` 复用既有前缀时整轮计算白跑（--ls 180 可达数分钟）。
+        # 本检查只 stat 目标路径、不产生任何输出，前移不改变结果与数值。
+        self._ensure_output_targets()
 
         # ：run() 必须幂等 —— 一切原地改写（枝长、filter_by_distance）都发生
         # 在**副本**上，调用方的 Tree / ConstraintSet 不受影响。
@@ -1066,26 +1076,34 @@ class Ranker:
                     "并给出 --local-search-max-iters "
                     f"{ls_stats.get('iterations', 0)}（纯迭代模式下结果只由种子与迭代数决定）。"
                 )
+            # Q-05：``iterations`` 是**累计**口径（含检查点里续跑前的历史迭代），
+            # ``iterations_this_run`` 才是本次执行数。两者都必须如实呈现，
+            # 否则续跑后的 NOTE 会把累计值说成"本次"，读者无法据此复现。
+            iters = ls_stats.get("iterations")
+            iters_this_run = ls_stats.get("iterations_this_run")
+            elapsed = ls_stats.get("elapsed_sec")
             if ls_stats.get("cancelled"):
                 # 取消不是错误：如实说明交付的是"截至取消点"的解
                 warnings.append(
                     "NOTE: 本次运行按请求**取消**：局部搜索在第 "
-                    f"{ls_stats.get('iterations')} 次迭代边界停止（计划的搜索时长为 "
-                    f"{self.time_for_search} 秒，未跑满）。以下交付的是**截至取消点**"
-                    "的历史最优序。"
+                    f"{iters} 次迭代边界停止（本次执行 {iters_this_run} 次，累计 {iters} 次；"
+                    f"计划的搜索时长为 {self.time_for_search} 秒，未跑满）。"
+                    "以下交付的是**截至取消点**的历史最优序。"
                 )
             # 墙钟停止条件让"同种子不同机"结果不同（README 已如实声明）；
             # 这里把**本次实际迭代数**回灌成可执行的复现配方，
             # 且只写 stderr —— stdout 与原版逐字节对齐是硬契约，不能加行。
-            iters = ls_stats.get("iterations")
-            elapsed = ls_stats.get("elapsed_sec")
             if (
                 ls_stats.get("stop_reason") == "wall_clock"
                 and iters is not None
                 and not ls_stats.get("cancelled")
             ):
+                resume_note = ""
+                if iters_this_run is not None and iters_this_run != iters:
+                    resume_note = f"（本次执行 {iters_this_run} 次，累计 {iters} 次）"
                 hint = (
-                    f"NOTE: 本次局部搜索实际执行 {iters} 次迭代"
+                    f"NOTE: 本次局部搜索实际执行 {iters_this_run if iters_this_run is not None else iters} 次迭代"
+                    + resume_note
                     + (f"（{float(elapsed):.2f} 秒）" if elapsed is not None else "")
                     + f"，停止条件是墙钟 {self.time_for_search} 秒。"
                     "该路径不保证跨机器复现；跨机器复现请改用 "
@@ -1115,10 +1133,8 @@ class Ranker:
         self.edge = edge
         self.edge_keys = edge_keys
 
-        # BUG-08：三件套与 --random-trees 分布文件是同一次运行的产物集合，必须在
-        # **写出任何文件之前**统一做覆盖守卫。旧实现先写分布文件、后写三件套，
-        # 于是"三件套已存在 ⇒ 退出码 3"的失败运行仍会留下一个新的分布文件。
-        self._ensure_output_targets()
+        # 产物覆盖守卫已在第 0 步（任何计算之前）执行，见 `_ensure_output_targets`；
+        # 这里不再重复检查，`write_three_files` 内部仍有最后一次守卫。
 
         # ---- 16.6 --random-trees 随机序参照 ----
         # 这里比较的是**最终交付序**（局部搜索之后）与随机合法排序，p 值用
@@ -1407,7 +1423,13 @@ class Ranker:
             # ：近优解收集容量的**生效值**（stdout 之外的机器可读入口）
             "near_optimal_top_k": int(top_k),
             "local_search_max_iterations": self.local_search_max_iterations,
+            # Q-05：``local_search_iterations`` 为**累计**口径（含检查点续跑前的历史
+            # 迭代，与迭代上限的比较也是累计值）；``local_search_iterations_this_run``
+            # 为本进程本次实际执行的迭代数。两者在无续跑时相等。
             "local_search_iterations": ls_stats.get("iterations"),
+            "local_search_iterations_this_run": (
+                ls_stats.get("iterations_this_run") if run_local_search else None
+            ),
             "local_search_elapsed_sec": ls_stats.get("elapsed_sec"),
             # 机器可读地告诉下游"这次运行是否确定性"：由**实际停止原因**决定，
             # 不能只看"是否设置了迭代上限"（墙钟可能先到）。

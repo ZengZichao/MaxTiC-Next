@@ -32,6 +32,16 @@ tar 归档（``.tar.gz`` / ``.tgz`` / ``.tar``，含改名的）同样按内容�
   拼接会被当成一个基因家族而按 ``--ale-min-family-size`` / ``--ale-min-support``
   之类的口径整体误算。
 
+**入口差异（Q-02，务必区分）**：上面"多成员归档抛
+:class:`CompressedArchiveError` 并给出 ``tar -xzOf`` 命令"描述的是**把归档当成
+一个文本文件读取**的路径（:func:`open_text` / :func:`read_text`，适配器逐文件读取与
+格式嗅探都走它）。而 ``api.rank`` 与 CLI 在读取前会先调用
+:func:`expand_archive_inputs`，把 tar 归档**展开为多个成员输入**：此时多成员归档
+不会报错，成员各自作为独立输入参与后续流程——文本模式下即逐个按约束文件解析。
+因此把上游工具输出打成 ``.tar.gz`` 直接喂给命令行时，**必须显式给出
+``--from <tool>``**（或 ``--from auto``）；否则成员会被当作文本约束文件，报出的是
+"列数/权重无法解析"这类格式错误，而不是本模块的 tar 解包提示。
+
 本模块只依赖标准库（``gzip`` / ``tarfile``），不引入任何第三方解压依赖。
 """
 
@@ -140,6 +150,9 @@ def logical_stem(path) -> str:
     ``/x/gene_1.modif.ale.uml_rec.gz`` -> ``gene_1.modif.ale`` —— 与未压缩输入
     ``gene_1.modif.ale.uml_rec`` 得到**同一个**家族名，故 ``.gz`` 输入不会改变
     适配器写进 ``metadata["family"]`` 的家族标识。
+
+    注意：``os.path.splitext`` 只按**最后一个点**切分，``.uml_rec`` 是一个整体扩展名，
+    所以词干保留 ``.ale``，而不是 ``gene_1.modif.ale.uml``（Q-04 复核结论）。
     """
     name = os.path.basename(logical_path(path))
     return os.path.splitext(name)[0]

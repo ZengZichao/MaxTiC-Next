@@ -282,6 +282,11 @@ def optimisation_locale(
         ckpt_mgr.cleanup()
     if stats_out is not None:
         stats_out["iterations"] = iterations
+        # Q-05：``iterations`` 是**累计**口径（含检查点里续跑前的历史迭代），
+        # 与"本次运行实际执行"不同。两个数都显式给出，避免上层把累计值
+        # 当成"本次"写进 NOTE/元数据。
+        stats_out["resumed_iterations"] = resumed_iterations
+        stats_out["iterations_this_run"] = iterations - resumed_iterations
         stats_out["elapsed_sec"] = time.time() - time0 + resumed_elapsed
         stats_out["best_value"] = best
         stats_out["max_iterations"] = max_iterations
