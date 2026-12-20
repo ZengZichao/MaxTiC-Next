@@ -80,7 +80,7 @@ maxtic-next species.tree constraints.tsv --mcmc --mcmc-iters 2000
 | 选项 | 默认 | 说明 |
 |------|------|------|
 | `--mcmc-iters` | `1000` | 链步数（必须 > 0） |
-| `--mcmc-temperature` | **`auto`** | Boltzmann 温度。`auto` = `max(总权重, 1) / 100`；也可给正数固定 |
+| `--mcmc-temperature` | **`auto`** | Boltzmann 温度。`auto` = `max(总权重, 1) / 100`；也可给正数固定。`0` 不是 `auto` 的别名（会被拒绝） |
 | `--mcmc-burn-in` | `iters` 的 **50%** | burn-in：只推进链、不记录样本 |
 | `--mcmc-thin` | `max(1, iters // 100)` | 抽稀间隔，降低相邻**保留**样本之间的自相关 |
 

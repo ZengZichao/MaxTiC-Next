@@ -46,6 +46,34 @@ from maxtic_next.random_ import RandomWrapper
 #: ``import maxtic_next.api`` 轻量（适配器及其可选依赖只在真正用到时加载）。
 ADAPTER_HIT_RATE_UNSPECIFIED = None
 
+#: 明确属于上游工具输出的成员后缀（小写比较；``.gz`` 先剥离）。
+#: D-2：只认这些**无歧义**的后缀，避免把普通文本约束归档误判成"忘了 --from"。
+_UPSTREAM_OUTPUT_SUFFIXES = (
+    ".uml_rec",
+    ".recphyloxml",
+    "_transfers.txt",
+    "_meantransfers.txt",
+)
+
+
+def _looks_like_upstream_output(path: str) -> bool:
+    """文件名后缀是否明确属于上游工具输出（ALE / ecceTERA / AleRax）。"""
+    name = os.path.basename(str(path)).lower()
+    if name.endswith(".gz"):
+        name = name[: -len(".gz")]
+    return name.endswith(_UPSTREAM_OUTPUT_SUFFIXES)
+
+
+def _upstream_members(
+    archive_expansions: Dict[str, List[str]],
+) -> Optional[Tuple[str, List[str]]]:
+    """找出"归档成员看起来是上游工具输出"的第一个归档及其命中成员。"""
+    for archive, members in archive_expansions.items():
+        hits = [m for m in members if _looks_like_upstream_output(m)]
+        if hits:
+            return archive, hits
+    return None
+
 
 def build_constraints(constraints_path: str) -> ConstraintSet:
     """读取并解析约束文件，返回 ``ConstraintSet``。
@@ -308,6 +336,23 @@ def rank(
             "为避免静默覆盖既有结果，已中止。请改用其它 -o/--constraints-out 路径，"
             "或加 --force 显式覆盖。"
         )
+    if tool is None and archive_expansions:
+        # D-2（原 Q-02）：文本模式下归档会被展开为成员并**逐个当约束文件**解析。
+        # 若成员后缀明确属于上游工具输出，几乎可以断定用户忘了 --from；此时给出
+        # 可操作提示，而不是让用户看到"第 N 行缺少 donor/receptor"这类误导性格式错误。
+        suspect = _upstream_members(archive_expansions)
+        if suspect is not None:
+            archive_path, hits = suspect
+            shown = ", ".join(os.path.basename(m) for m in hits[:3])
+            more = "" if len(hits) <= 3 else f" 等 {len(hits)} 个"
+            raise ValueError(
+                f"输入归档 {archive_path} 的成员看起来是上游工具输出（{shown}{more}），"
+                "但当前是**文本约束模式**（未给出 --from）：文本模式会把每个成员当作"
+                "统一约束文件逐个解析，因此只会报列数 / 权重格式错误。"
+                "请改用 --from <tool>（或 --from auto）让对应适配器解析；"
+                "若这些成员确实已是统一约束格式（donor receptor [weight [distance]]），"
+                "请改名为 .tsv / .txt，或直接传文件而不要用归档。"
+            )
 
     # ---- 预检（可选插入点，早于正式排序）----
     adapter_diagnostics: Dict = {}
@@ -460,6 +505,18 @@ def rank(
         constraint_file = cons_list[0]
         if len(cons_list) > 1 and output_prefix is None:
             multi_file_note = _multi_file_prefix_note(cons_list)
+        # D-1（原 Q-01）：上游输出**零事件 / 零约束**时，旧实现返回 exit 0 + 空约束集，
+        # 却让 --dry-run 判为致命错误——同一输入两种结论。这里与 dry-run 对齐：
+        # 正式排序在 0 总权重上只能产出与数据无关的「平凡最优」序，必须中止。
+        # 注意：两阶段约束生成（-o）在上面的提前返回处结束，不在此列。
+        if not cset.constraints:
+            raise ValueError(
+                f"上游输出（格式 {resolved}）未产出任何约束：正式排序会在 0 总权重上"
+                "产出一个与数据无关的「平凡最优」排序（与 --dry-run 的判定一致）。"
+                "请检查工具输出格式、命名（类群名 vs 数字内部节点 ID），以及 "
+                "--ale-min-support / --ale-min-family-size / --min-endpoint-hit-rate "
+                "等阈值；若该输入确实没有任何转移事件，本程序无法从中推导时间约束。"
+            )
     else:
         # 文本双格式：支持一个或多个约束文件（CLI synopsis "CONSTRAINTS [...]" 与
         # 手册 03 的约定），全部解析后合并为单一 ConstraintSet（边键聚合在

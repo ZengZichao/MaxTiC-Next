@@ -262,8 +262,14 @@ r = rank("species.tree", "constraints.tsv", local_search=30.0, temperature=60.0,
 
 r.run_metadata["cancelled"]                     # True
 r.run_metadata["local_search_iterations"]       # 51 — planned 30 s, stopped at an iteration boundary
+r.run_metadata["local_search_iterations_this_run"]  # 51 — executed by this run (equal without resume)
 r.values["best"]                                # best value as of that point, delivered normally
 ```
+
+> `local_search_iterations` is the **cumulative** count: with `--checkpoint` resume it includes
+> the iterations recorded in the checkpoint (the comparison against `--local-search-max-iters`
+> is cumulative as well). `local_search_iterations_this_run` is what **this process actually
+> executed**; the two are equal when no checkpoint is resumed.
 
 Guarantees: it stops only at an **iteration boundary**, returns the best order so far, writes
 the output files as usual, and raises nothing; with no `stop_check` the behaviour is byte-for-byte

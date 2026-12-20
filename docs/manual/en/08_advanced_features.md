@@ -99,7 +99,7 @@ maxtic-next species.tree constraints.tsv --mcmc --mcmc-iters 2000
 | Option | Default | Notes |
 |--------|---------|-------|
 | `--mcmc-iters` | `1000` | Chain steps (must be > 0) |
-| `--mcmc-temperature` | **`auto`** | Boltzmann temperature. `auto` = `max(total weight, 1) / 100`; a positive number fixes it |
+| `--mcmc-temperature` | **`auto`** | Boltzmann temperature. `auto` = `max(total weight, 1) / 100`; a positive number fixes it. `0` is not an alias for `auto` (it is rejected) |
 | `--mcmc-burn-in` | **50%** of `iters` | Burn-in: advance the chain without recording samples |
 | `--mcmc-thin` | `max(1, iters // 100)` | Thinning interval, reducing autocorrelation between successive retained samples |
 

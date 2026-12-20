@@ -215,7 +215,7 @@ NOTE: 上述丢弃中有 1 条是**自环约束**（donor == receptor，其拓�
 |------|--------------|------|------|
 | `--mcmc` | — | 关 | 在拓扑相容的线性扩展上做可逆 Metropolis–Hastings 采样。**注意：这是一条尚未通过收敛诊断验证的链，其样本不得当作后验样本使用** |
 | `--mcmc-iters` | int > 0 | `1000` | MH 链步数 |
-| `--mcmc-temperature` | `auto` 或 float > 0 | **`auto`** | Boltzmann 温度。`auto` = `max(总权重, 1) / 100`，有效值会打印并记入 `run_metadata["params"]`；也可给正数以固定温度运行 |
+| `--mcmc-temperature` | `auto` 或 float > 0 | **`auto`** | Boltzmann 温度。`auto` = `max(总权重, 1) / 100`，有效值会打印并记入 `run_metadata["params"]`；也可给正数以固定温度运行。**`0` 不是 `auto` 的别名**（会被拒绝，退出码 2）：自动温度请写 `auto`；API 的 `mcmc_temperature=0.0` 仍是 auto 哨兵 |
 | `--mcmc-burn-in` | int ≥ 0 | `iters` 的 **50%** | burn-in 步数：该段只推进链、不进入统计 |
 | `--mcmc-thin` | int > 0 | `max(1, iters // 100)` | 抽稀间隔，用于降低相邻样本自相关 |
 | `--near-optimal-top-k` | int ≥ 1 | `50` | **近优解收集容量**：稳健性/敏感性摘要最多可以考察多少个**去重**近优排序（API `top_k`，见 3.6b）。仅在 `--ls > 0` 时有意义 |

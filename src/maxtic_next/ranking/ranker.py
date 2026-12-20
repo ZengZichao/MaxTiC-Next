@@ -1076,26 +1076,34 @@ class Ranker:
                     "并给出 --local-search-max-iters "
                     f"{ls_stats.get('iterations', 0)}（纯迭代模式下结果只由种子与迭代数决定）。"
                 )
+            # Q-05：``iterations`` 是**累计**口径（含检查点里续跑前的历史迭代），
+            # ``iterations_this_run`` 才是本次执行数。两者都必须如实呈现，
+            # 否则续跑后的 NOTE 会把累计值说成"本次"，读者无法据此复现。
+            iters = ls_stats.get("iterations")
+            iters_this_run = ls_stats.get("iterations_this_run")
+            elapsed = ls_stats.get("elapsed_sec")
             if ls_stats.get("cancelled"):
                 # 取消不是错误：如实说明交付的是"截至取消点"的解
                 warnings.append(
                     "NOTE: 本次运行按请求**取消**：局部搜索在第 "
-                    f"{ls_stats.get('iterations')} 次迭代边界停止（计划的搜索时长为 "
-                    f"{self.time_for_search} 秒，未跑满）。以下交付的是**截至取消点**"
-                    "的历史最优序。"
+                    f"{iters} 次迭代边界停止（本次执行 {iters_this_run} 次，累计 {iters} 次；"
+                    f"计划的搜索时长为 {self.time_for_search} 秒，未跑满）。"
+                    "以下交付的是**截至取消点**的历史最优序。"
                 )
             # 墙钟停止条件让"同种子不同机"结果不同（README 已如实声明）；
             # 这里把**本次实际迭代数**回灌成可执行的复现配方，
             # 且只写 stderr —— stdout 与原版逐字节对齐是硬契约，不能加行。
-            iters = ls_stats.get("iterations")
-            elapsed = ls_stats.get("elapsed_sec")
             if (
                 ls_stats.get("stop_reason") == "wall_clock"
                 and iters is not None
                 and not ls_stats.get("cancelled")
             ):
+                resume_note = ""
+                if iters_this_run is not None and iters_this_run != iters:
+                    resume_note = f"（本次执行 {iters_this_run} 次，累计 {iters} 次）"
                 hint = (
-                    f"NOTE: 本次局部搜索实际执行 {iters} 次迭代"
+                    f"NOTE: 本次局部搜索实际执行 {iters_this_run if iters_this_run is not None else iters} 次迭代"
+                    + resume_note
                     + (f"（{float(elapsed):.2f} 秒）" if elapsed is not None else "")
                     + f"，停止条件是墙钟 {self.time_for_search} 秒。"
                     "该路径不保证跨机器复现；跨机器复现请改用 "
@@ -1415,7 +1423,13 @@ class Ranker:
             # ：近优解收集容量的**生效值**（stdout 之外的机器可读入口）
             "near_optimal_top_k": int(top_k),
             "local_search_max_iterations": self.local_search_max_iterations,
+            # Q-05：``local_search_iterations`` 为**累计**口径（含检查点续跑前的历史
+            # 迭代，与迭代上限的比较也是累计值）；``local_search_iterations_this_run``
+            # 为本进程本次实际执行的迭代数。两者在无续跑时相等。
             "local_search_iterations": ls_stats.get("iterations"),
+            "local_search_iterations_this_run": (
+                ls_stats.get("iterations_this_run") if run_local_search else None
+            ),
             "local_search_elapsed_sec": ls_stats.get("elapsed_sec"),
             # 机器可读地告诉下游"这次运行是否确定性"：由**实际停止原因**决定，
             # 不能只看"是否设置了迭代上限"（墙钟可能先到）。

@@ -242,8 +242,13 @@ r = rank("species.tree", "constraints.tsv", local_search=30.0, temperature=60.0,
 
 r.run_metadata["cancelled"]                     # True
 r.run_metadata["local_search_iterations"]       # 51 —— 计划 30 秒，在迭代边界停下
+r.run_metadata["local_search_iterations_this_run"]  # 51 —— 本次实际执行（无续跑时与上一行相等）
 r.values["best"]                                # 截至取消点的最优值，照常交付
 ```
+
+> `local_search_iterations` 是**累计**口径：使用 `--checkpoint` 断点续跑时，它包含检查点里
+> 续跑前的历史迭代（与 `--local-search-max-iters` 的比较也用累计值）。
+> `local_search_iterations_this_run` 是**本次进程实际执行**的迭代数；未续跑时两者相等。
 
 保证：只在**迭代边界**停、返回历史最优序、照常写产物、不抛异常；不传 `stop_check` 时
 行为与原来逐字节一致。`MCMCSampler.sample(stop_check=...)` 同样接受它；**唯一例外**是
