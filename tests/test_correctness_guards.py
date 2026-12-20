@@ -1003,7 +1003,7 @@ class TestDefaultsAndMinorGuards:
         assert exc.value.code == 0
         out = capsys.readouterr().out
         assert "MaxTiC-Next" in out
-        assert "MaxTiC-Next 0.3.0" in out
+        assert "MaxTiC-Next 0.3.1" in out
 
     def test_path_cache_declares_itself_unwired(self):
         from maxtic_next.tree import cache

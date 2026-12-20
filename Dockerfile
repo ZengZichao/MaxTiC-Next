@@ -32,7 +32,7 @@
 # 版本与基础镜像参数化：
 # tag 必须可校验——`docker inspect` 读得到 LABEL，
 # 且 tests/test_architecture_consistency.py 会断言它与 pyproject / __init__ / 配方一致。
-ARG MAXTIC_VERSION=0.3.0
+ARG MAXTIC_VERSION=0.3.1
 ARG PYTHON_IMAGE=python:3.11-slim
 
 FROM ${PYTHON_IMAGE}

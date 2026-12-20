@@ -70,10 +70,10 @@ pip install MaxTiC-Next            # 基本安装（核心功能，仅依赖标�
 pip install "MaxTiC-Next[report]"  # 完整安装（含交互式 HTML 报告所需的 jinja2/plotly）
 ```
 
-> **发布说明。** PyPI 提供 0.1.1、0.2.0、0.2.1 与 0.3.0。论文评估的版本为
-> `v0.3.0`，`maxtic-next --version` 打印 `0.3.0`，逐文件身份记录在
-> `SOURCE_MANIFEST.json`。v0.3.0 归档在 Zenodo：
-> `https://doi.org/10.5281/zenodo.25008097`；concept DOI
+> **发布说明。** PyPI 提供 0.1.1、0.2.0、0.2.1、0.3.0 与 0.3.1。论文评估的版本为
+> `v0.3.0`，其逐文件身份记录在 `SOURCE_MANIFEST.json`，并归档在 Zenodo：
+> `https://doi.org/10.5281/zenodo.25008097`。`maxtic-next --version` 打印 `0.3.1`
+> （补丁版本，修复 `CHANGELOG.md` 中列出的已确认缺陷）；concept DOI
 > `10.5281/zenodo.23053050` 始终解析到最新版本。
 
 从源码检出安装（开发用）：
@@ -110,7 +110,7 @@ Studio 的任何东西，因此两个仓库放在哪里、本地目录叫什么�
 ```bash
 export PYTHONPATH=src
 python -m maxtic_next --help
-python -m maxtic_next --version   # MaxTiC-Next 0.3.0
+python -m maxtic_next --version   # MaxTiC-Next 0.3.1
 ```
 
 ## 用法

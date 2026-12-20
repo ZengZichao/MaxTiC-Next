@@ -6,6 +6,77 @@ All notable changes to MaxTiC-Next are documented here. The format follows
 version may contain behaviour changes that require users to update scripts or
 re-run analyses.
 
+## [0.3.1] - 2026-12-20
+
+Patch release: 14 confirmed defects in the core repository plus the follow-up
+review items Q-01~Q-06. Formats and numerical results for valid inputs are
+unchanged; the behaviour changes affect invalid inputs, overwrite protection and
+run metadata only.
+
+### Fixed
+
+- Missing input path, a directory passed as a file, or an unwritable output
+  prefix now exits with code 4 and a Chinese `错误：` message instead of a bare
+  traceback (BUG-01).
+- Newick trees prefixed with `[&R]` / `[&U]` are parsed correctly: the bracket
+  comment is skipped instead of producing an empty "ghost root leaf" (BUG-02).
+- Trees without internal nodes (`A;`, `();`) fail with an actionable message in
+  both `--dry-run` and a real run instead of `错误：-1` (BUG-03).
+- AleRax output archives (members under `run/reconciliations/summaries/`) can be
+  used directly with `--from alerax` and `--from auto` (BUG-04).
+- `--from alerax <dir> --dry-run` no longer reports a spurious
+  `IsADirectoryError` (BUG-05).
+- `-o/--constraints-out` honours `--force`: an existing file aborts with exit
+  code 3 instead of being overwritten silently (BUG-06).
+- `--min-transfer-distance` no longer succeeds silently when the input has no
+  distance column; the run fails with a clear error instead of printing
+  `ERROR:` on stdout and exiting 0 (BUG-07).
+- `--random-trees` distribution files are part of the output transaction: a run
+  aborted by the overwrite guard creates no artifacts (BUG-08).
+- `--target-clade` pointing at a leaf is rejected instead of silently producing
+  an empty constraint set (BUG-09).
+- `--target-clade-ancestor-map` without `--target-clade` is rejected instead of
+  being silently ineffective (BUG-10).
+- Error messages no longer carry a redundant layer of quotes around `KeyError`
+  text (BUG-11).
+- The ALE file-level cache is stored as JSON and validated; malformed entries
+  are treated as cache misses instead of crashing, and `pickle` is no longer
+  used for cache files (BUG-12).
+- `--from-ale` together with a conflicting `--from <tool>` is rejected instead
+  of silently picking one (BUG-13).
+- Tabs after `(` are treated as whitespace, so tab-indented Newick no longer
+  fails to parse (BUG-14).
+
+### Changed
+
+- The overwrite guard runs before any computation, so reusing an existing `-p`
+  prefix fails immediately instead of after the local search (Q-06); the bundled
+  `--ls 30` scenario drops from ~5 s to ~0.1 s.
+- Adapter mode now fails (exit code 4) when the upstream output yields zero
+  constraints, matching `--dry-run`; previously the run exited 0 with an empty
+  constraint set (D-1 / Q-01).
+- In text-constraint mode, an archive whose members are recognisable upstream
+  outputs (`*.uml_rec`, `*.recphyloxml`, `*_transfers.txt`,
+  `*_meanTransfers.txt`) now fails with a hint to pass `--from <tool>`
+  (D-2 / Q-02).
+- `run_metadata["local_search_iterations"]` remains cumulative across checkpoint
+  resumes; the new `local_search_iterations_this_run` reports what the current
+  process executed, and the wall-clock NOTE prints both numbers (D-4 / Q-05).
+- `--mcmc-temperature 0` continues to be rejected by the CLI, and the help text
+  now states explicitly that `0` is not an alias for `auto`; the API sentinel
+  `mcmc_temperature=0.0` still means `auto` (D-3 / Q-03).
+
+### Tests
+
+- `tests/test_defect_regressions.py` (42 cases) and `tests/test_pending_items.py`
+  (24 cases) cover the items above.
+- `tests/baselines/output_equivalence.json` was refreshed with
+  `MAXTIC_UPDATE_OUTPUT_BASELINE=1` for the new metadata field only: the
+  `metadata` digest changed for all 18 cases while the three output files,
+  stdout, ranked Newick, best order, values, counts and warnings stayed
+  byte-identical.
+- Coverage floor: core 88.0% against the 85% floor.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

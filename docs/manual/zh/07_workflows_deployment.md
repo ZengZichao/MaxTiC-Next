@@ -178,7 +178,7 @@ DSL2 结构要点：
 ## 7.6 环境定义（conda）
 
 `workflows/envs/maxtic_next.yaml` 提供 conda 环境定义（名字 `MaxTiC-Next`），供 Snakemake
-的 `conda:` 指令（`use_conda: true`）或手动创建。PyPI 提供 0.1.1、0.2.0、0.2.1 与 0.3.0。
+的 `conda:` 指令（`use_conda: true`）或手动创建。PyPI 提供 0.1.1、0.2.0、0.2.1、0.3.0 与 0.3.1。
 环境本身只声明解释器与第三方依赖，包需要另行安装（`<REPO_ROOT>` 指仓库根目录）：
 
 ```bash

@@ -16,9 +16,10 @@ with lateral gene transfers, Biorxiv doi.org/10.1101/127548
 许可证：CeCILL 2.1（继承自原版）
 """
 
-__version__ = "0.3.0"
-#: 本轮论文评估的发布版本标识（与 SOURCE_MANIFEST.json 的 revision_label 一致）。
-__revision__ = "v0.3.0"
+__version__ = "0.3.1"
+#: 本次发布标识（与 ``__version__`` 同步；``SOURCE_MANIFEST.json`` 记录的是
+#: 论文评估版本 v0.3.0 归档的逐文件身份，属历史归档，不随新版本改写）。
+__revision__ = "v0.3.1"
 __author__ = "Zichao Zeng (曾子超, ORCID 0000-0001-6553-970X) — Python 3 rewrite; Eric Tannier — original MaxTiC"
 __license__ = "CECILL-2.1"
 __original_doi__ = "doi.org/10.1101/127548"

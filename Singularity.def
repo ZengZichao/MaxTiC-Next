@@ -36,7 +36,7 @@ From: python:3.11-slim
 %labels
     Author MaxTiC-Next rewrite team (MaxTiC original: Eric Tannier, Inria)
     Description MaxTiC Python 3 rewrite — maximum time consistency ranking
-    Version 0.3.0
+    Version 0.3.1
     License CeCILL 2.1
 
 %help
