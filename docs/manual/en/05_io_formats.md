@@ -44,8 +44,9 @@ donor receptor [weight] [distance]
 - `weight` is optional, defaults to `1.0` when absent;
 - the optional 4th column `distance` is the **phylogenetic distance**, used by
   `--min-transfer-distance`. **Constraints without a distance column are all kept** — i.e.
-  `--d > 0` is a complete no-op on pure 3-column input, and an ERROR-level statement of
-  convention tells you so ("the option was ignored"; see 03 §3.1).
+  `--d > 0` removes nothing from pure 3-column input. If **no** input constraint carries a
+  distance column and `--d > 0`, a normal run fails with exit code 4 (and `--dry-run`
+  reports an error and exits 1); see 03 §3.1.
 
 ```
 61 62 15.04

@@ -10,9 +10,9 @@ equivalent"**: this version deliberately fixes several defects of the original's
 (the uninformative percentage denominator, the partial-order sentinel threshold, the total
 weight after threshold filtering, the write-back of the value after local search, the random-tree
 p-value correction, the ALE constraint-source default, …) and adds precondition checks the
-original lacked. See the "Intentional deviations from the original MaxTiC" section of the
-README for the full list. `--output-style legacy` changes **file names only** (the original
-long names); contents are byte-for-byte identical under both styles.
+original lacked. See [10 · Compatibility, performance & limitations](10_compatibility.md)
+for the full list and the reporting conventions. `--output-style legacy` changes **file names
+only** (the original long names); contents are byte-for-byte identical under both styles.
 
 **Q2: What identifies donor/receptor in the constraints?**
 A: Internal nodes use **the label in the species tree's bootstrap field** (e.g. `61`); leaves
@@ -33,20 +33,20 @@ In addition, the greedy heuristic depends on the insertion order of the `edge` d
 weights **tie**, and Newick parse order feeds into that, so "reproducible" is always qualified
 as "fixed seed + same parser + same Python version". Pin versions and containerize.
 
-**Q4: Why did my `--d` do nothing?**
+**Q4: Why did my `--d` fail / do nothing?**
 A: `--d` filters on the **phylogenetic distance column only**. Space format needs a 4th
-distance column, comma format needs the 5-column ALE layout. If the constraints carry **no**
-distance column, `--d>0` **removes nothing at all** (distance-less constraints are always kept,
-matching the original) — it is "ignored", not "drops everything". This is stated at
-**error level**:
+distance column, comma format needs the 5-column ALE layout. Constraints without a distance
+column are kept. If **none** of the input constraints has a distance column and the threshold
+is `> 0`, a normal run aborts with **exit code 4** and prints:
 
 ```
-ERROR: --min-transfer-distance=5.0 被忽略（123/123 条约束不含 phylogenetic distance 列，……）
+错误：--min-transfer-distance=5.0 被忽略：123/123 条约束不含 phylogenetic distance 列...
 ```
 
 (the message is emitted in Chinese: *"ignored — 123/123 constraints carry no phylogenetic
-distance column"*). Ranking still exits 0; `--dry-run` reports an error and exits 1. Add a
-distance column to filter for real, or drop the option.
+distance column"*); `--dry-run` reports `[error] ...` and exits 1. If at least one constraint
+has a distance column but none is dropped, the run continues with a WARNING. Add a distance
+column to filter for real, or drop the option.
 
 **Q5: Can local-search output be read as confidence intervals / posterior probabilities?**
 A: **No.** The local search is a Metropolis neighbourhood search and yields only a
@@ -206,7 +206,7 @@ Messages the program emits in Chinese are annotated with a translation.
 | `输出文件已存在：<path>` + `请改用 -p… 或加 --force` ("output file exists" / "use -p… or add --force instead") | 3 | Overwrite protection (refused by default) | `-f/--force`, or another `-p` prefix |
 | `argument --threshold-constraints/--ts: 约束权重阈值比例 是比例，取值域 [0.0, 1.0]，收到 5.0` ("the constraint-weight threshold fraction is a fraction, domain [0.0, 1.0]; got 5.0") | 2 | `--ts` out of range (must be a [0,1] fraction; silently accepted in earlier builds) | Use a fraction in 0–1 |
 | `argument --random-type/--r: invalid choice: 3 (choose from 0, 1, 2)` | 2 | Illegal randomization type (`choices` are ints, so the real message carries no quotes; the exact quoting form varies with the Python version) | Use 0/1/2 |
-| `ERROR: --min-transfer-distance=… 被忽略（N/N 条约束不含 phylogenetic distance 列…）` ("ignored — N/N constraints carry no phylogenetic distance column…") | 0 (1 with `--dry-run`)※ | `--d>0` without a distance column | Drop `--d` or provide 4/5-column input |
+| `错误：--min-transfer-distance=… 被忽略：N/N 条约束不含 phylogenetic distance 列…` ("ignored — N/N constraints carry no phylogenetic distance column…") | 4 (1 with `--dry-run`) | `--d>0` without any distance column | Drop `--d` or provide 4/5-column input |
 | `[tool] 错误：…` ("[tool] Error: …") / `LabelMismatchError` (0% adapter endpoint hit) | 4 | Upstream naming inconsistent with the species tree | Align naming, or lower `--min-endpoint-hit-rate` (0 hits still errors) |
 | `[error] 上游输出（格式 ranger）未产出任何约束：…` ("upstream output produced no constraints") | 1 (dry-run)※ | Wrong `--from` tool / family threshold too high / naming mismatch | Read the stderr diagnostics; locate it with `--dry-run` |
 | `[error] 上游输出（格式 eccetera）解析失败：UpstreamParseError: …recPhyloXML 解析失败（文件损坏 / 被截断 / 非 XML）…` ("upstream output failed to parse") | 1 (`--dry-run`)※ | The upstream output itself cannot be read (truncated / not XML / wrong encoding) | The preflight **always** fails and exits 1; re-export or unpack the upstream output |
@@ -217,21 +217,18 @@ Messages the program emits in Chinese are annotated with a translation.
 | `WARNING: --local-search > 0 以墙钟时长为停止条件…` ("--local-search > 0 uses wall-clock duration as the stop condition, so the actual iteration count follows machine load: a fixed --seed therefore does **not** guarantee cross-machine reproducibility") | 0 | Not reproducible across machines | Add `--local-search-max-iters` |
 | `NOTE: 本次局部搜索实际执行 N 次迭代（X.XX 秒），停止条件是墙钟 T 秒。跨机器复现请改用 --local-search-max-iters N（迭代数一致时结果逐字节一致）。` (*"this local search ran N iterations (X.XX s elapsed) and stopped on the T-second wall clock; for cross-machine reproduction use `--local-search-max-iters N` — with equal iteration counts the results are byte-identical"*; `X.XX` is the measured elapsed time to 2 decimals, usually but not always equal to the `T`-second budget) | 0 (**stderr only**; stdout is byte-unchanged) | Only `--ls` given, no iteration cap | Feed the N from the message back into `--local-search-max-iters` |
 | `错误："--target-clade 指定的节点 … 不在物种树中"` ("Error: the node given by --target-clade is not in the species tree") | 4 (error in dry-run) | Wrong clade label (`prune.py` raises a `KeyError`, so on top of the CLI's `错误：` prefix there is one extra pair of quotes — that is `KeyError.__str__`, which `repr`s the message) | Use a species-tree internal bootstrap label |
+| `错误：--target-clade 指定的标签 '…' 是**叶子**…` / `[error] --target-clade 指定的标签 '…' 是**叶子**…` | 4 normal / 1 dry-run | `--target-clade` names a leaf instead of an internal clade root | Use an internal bootstrap label |
+| `错误：--target-clade-ancestor-map 需要配合 --target-clade 使用：…` | 4 (also with `--dry-run`) | Ancestor-map given without a target clade | Add `--target-clade <label>` or drop the option |
 | `maxtic-next: command not found` | — | Not pip-installed | `pip install -e .`, or `PYTHONPATH=src python3 -m maxtic_next` |
 | HTML report "ran, but looks plain" | 0 | jinja2/plotly absent → silent degradation | `pip install "MaxTiC-Next[report]"` |
 
-> ※ Note: on the three ※ rows the **Exit column belongs to `--dry-run`**, and the preflight restates
-> the **same semantics in different literal words** — `dry_run.format_dry_run` renders the structured
-> report as `[error] …` / `[warning] …` lines; it does not copy the ranking run's wording. For the
-> `--d` row: the ranking run prints `ERROR:` + 被忽略（N/N 条约束不含 phylogenetic distance 列…）
-> (*"ignored — N/N constraints carry no phylogenetic distance column…"*) and still **exits 0**, while
-> `--dry-run` prints `[error]` + 将被忽略：约束文件 <f> 不含 phylogenetic distance 列
-> （4 列空格 / 5 列 ALE 格式）… (*"will be ignored: constraint file <f> carries no phylogenetic
-> distance column (4-column space format / 5-column ALE format)…"*) and **exits 1**. The two
-> "upstream output" rows work the same way: in a real ranking run they are respectively the
+> ※ Note: rows marked ※ report the **`--dry-run`** exit code. On those rows the preflight
+> restates the **same semantics in different literal words** — `dry_run.format_dry_run`
+> renders the structured report as `[error] …` / `[warning] …` lines rather than copying the
+> ranking run's wording. For the two "upstream output" rows, a real ranking run emits the
 > empty-constraint-set warning (exit 0) and
-> `错误：…recPhyloXML 解析失败…` (*"Error: … recPhyloXML parse failed…"*) (exit 4) — the table quotes
-> the dry-run side.
+> `错误：…recPhyloXML 解析失败…` (*"Error: … recPhyloXML parse failed…"*) (exit 4)
+> respectively — the table quotes the dry-run side.
 >
 > Also: `错误：` ("Error:") is the prefix the CLI puts in front of **every** `ValueError`/`KeyError`
 > before exiting 4, so any table row carrying it comes from that path. The one exception is the
@@ -248,7 +245,7 @@ Messages the program emits in Chinese are annotated with a translation.
 - [ ] Record the full command and parameters (both the HTML report and
       `run_metadata["params"]` carry the run metadata)
 - [ ] Avoid `--random-type 1/2` (they change the data itself)
-- [ ] Containerize and **pin the image tag** (`maxtic-next:0.3.0`, not `:latest`)
+- [ ] Containerize and **pin the image tag** (`maxtic-next:0.3.1`, not `:latest`)
 - [ ] When reporting p-values, state the `--random-trees` N and the "(k+1)/(n+1) correction"
 - [ ] When reporting a robustness/sensitivity summary, state the effective
       `--near-optimal-top-k` (default 50) — it is the cap on the support set those frequencies
@@ -273,4 +270,4 @@ Messages the program emits in Chinese are annotated with a translation.
 - Adapter framework: [../../adapters/README.en.md](../../adapters/README.en.md)
 - Original tool author: Eric Tannier (eric.tannier@inria.fr); cite MaxTiC, bioRxiv doi.org/10.1101/127548
 
-> Prev: [08 · Advanced features](08_advanced_features.md) | Back: [Manual overview](../README.md)
+> Prev: [08 · Advanced features](08_advanced_features.md) | Next: [10 · Compatibility, performance & limitations](10_compatibility.md) | Back: [Manual overview](../README.md)

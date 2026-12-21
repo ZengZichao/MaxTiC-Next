@@ -21,4 +21,6 @@ What was changed relative to the Python 2 source:
 
 No algorithmic change was made. This is **not** a substitute for running the
 original under Python 2.7; it is a reproducible cross-check of the original
-control flow. The true Python 2 binary comparison remains future work.
+control flow. When `python2` and the original `MaxTiC.py` are available,
+`tests/test_equivalence_stats.py` runs the direct Python 2 comparison; otherwise
+that comparison is skipped.

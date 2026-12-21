@@ -3,12 +3,10 @@
 For modern bioinformatics pipelines, MaxTiC-Next ships container images and wrappers for the two
 mainstream workflow engines.
 
-> The commands below are aligned word-for-word with the repository's `Dockerfile`,
-> `Singularity.def` and `workflows/`. **Note**: this chapter was written in an environment with
-> **no** `nextflow`, `snakemake` or `docker` installed, so the engine-side files are checked
-> statically (syntax and path resolution) but have **not been executed end to end**. On a real
-> cluster, please work through the self-check list in
-> 7.8 first.
+> The commands below are written for the repository's `Dockerfile`, `Singularity.def` and
+> `workflows/`; examples use the current software tag `0.3.1`. Container and workflow
+> definitions evolve with the software; before production use on your cluster, verify your
+> deployment with the checklist in 7.8.
 
 ## 7.1 The two-stage workflow model
 
@@ -38,15 +36,15 @@ The image is based on `python:3.11-slim`; the entrypoint is `maxtic-next` (the C
 becomes the container exit code).
 
 ```bash
-# build (at the repository root; name/tag identical to nextflow.config, Singularity and ch.01)
-docker build -t maxtic-next:0.3.0 .
+# build (at the repository root; this tag matches the examples in chapter 01 and §7.3)
+docker build -t maxtic-next:0.3.1 .
 
 # basic run (mount a data directory)
-docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.0 \
+docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.1 \
     /data/minitree.tree /data/Cyano_CUTConstraints.tsv --seed 42
 
 # enable MCMC (preliminary; convergence diagnostics not validated — samples are not posteriors)
-docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.0 \
+docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.1 \
     /data/minitree.tree /data/Cyano_CUTConstraints.tsv --seed 42 \
     --mcmc --mcmc-iters 2000
 ```
@@ -55,7 +53,7 @@ Notes:
 
 - **Image names must be lowercase**: `docker build -t MaxTiC-Next .` fails outright with
   `invalid reference format`. Use
-  `maxtic-next:0.3.0` consistently.
+  `maxtic-next:0.3.1` consistently.
 - `jinja2` + `plotly` are installed in the image, so the HTML report works out of the box.
 - **`.dockerignore`**: the `Dockerfile` uses `COPY . /app`, so `.dockerignore`
   excludes `.git`, `tests`, `__pycache__`, `.pytest_cache`, `.DS_Store`,
@@ -66,7 +64,7 @@ Notes:
 - **Writing into a mounted directory**: if a previous run left output files there, the CLI refuses
   to overwrite and exits with code **3**. Add `-f/--force`, or change the prefix
   with `-p /data/run2`.
-- Smoke test: `docker run --rm maxtic-next:0.3.0 --version` → `MaxTiC-Next 0.3.0`.
+- Smoke test: `docker run --rm maxtic-next:0.3.1 --version` → `MaxTiC-Next 0.3.1`.
 
 ## 7.3 Singularity / Apptainer
 
@@ -75,15 +73,15 @@ For HPC clusters (rootless). The build context is the directory containing
 
 ```bash
 # build at the repository root
-sudo singularity build maxtic-next_0.3.0.sif Singularity.def
-# or: apptainer build maxtic-next_0.3.0.sif Singularity.def
+sudo singularity build maxtic-next_0.3.1.sif Singularity.def
+# or: apptainer build maxtic-next_0.3.1.sif Singularity.def
 
 # the image ships examples/, so this works as-is
-singularity run maxtic-next_0.3.0.sif \
+singularity run maxtic-next_0.3.1.sif \
     examples/minitree.tree examples/Cyano_CUTConstraints.tsv --seed 42 --no-html
 
 # real data: bind-mount a host directory
-singularity run -B "$PWD/data":/data maxtic-next_0.3.0.sif \
+singularity run -B "$PWD/data":/data maxtic-next_0.3.1.sif \
     /data/minitree.tree /data/Cyano_CUTConstraints.tsv --seed 42
 ```
 
@@ -170,20 +168,17 @@ nextflow -C workflows/nextflow.config run workflows/main.nf \
   the parameter is `--species_tree` (mapping to `params.species_tree` in `main.nf`), passed
   through to `maxtic-next` one-for-one. Suited to cloud / cluster batch runs.
 - **`--output-style` defaults to `short` (matching the CLI)**, and `RANK`'s output declarations
-  are **derived from** `params.output_style` instead of being hard-coded long names: the declared
-  names and the names actually written come from the same value, so they **cannot drift apart**
-  (the old version hard-coded long names while its own default disagreed with
-  `workflows/config.yaml`, which is exactly what failed the pipeline with "output file not found"
-  under the CLI default). All that remains is keeping one convention across the **two default
-  values** — `main.nf`'s `params` block and `workflows/config.yaml` (`workflows/main.nf:53` and
+  are **derived from** `params.output_style`: the declared names and the names actually written
+  come from the same value, so they stay in sync. Keep the two default values aligned —
+  `main.nf`'s `params` block and `workflows/config.yaml` (`workflows/main.nf:53` and
   `workflows/config.yaml:40`, both `short` by default). Pass `--output_style legacy` for the
   original long names.
 - `RANK`'s declarations include the **optional 4th file** (present only with
   `--random-trees > 0`), expressed with `optional: true`, so `--random_trees 0` does not fail
   the pipeline.
 - Also passes `--force` (same reason as above).
-- To run via Docker: `docker build -t maxtic-next:0.3.0 .` first, then set `docker.enabled` to
-  true in `nextflow.config` and uncomment `image = 'maxtic-next:0.3.0'`.
+- To run via Docker: `docker build -t maxtic-next:0.3.1 .` first, then set `docker.enabled` to
+  true in `nextflow.config` and uncomment `image = 'maxtic-next:0.3.1'`.
 
 DSL2 structure:
 
@@ -191,9 +186,7 @@ DSL2 structure:
   `if (params.from_ale)` to decide whether to *call* Stage 1. A `process` declared inside an
   `if` block is something DSL2 refuses to parse.
 - `GENERATE_CONSTRAINTS` takes `tuple path(species), path(rec)` and is invoked as
-  `GENERATE_CONSTRAINTS(species_ch, rec_ch)`, **in the same order** — the old version declared
-  `path species; each path(rec)` and passed `(rec_ch, species_ch)`, which swapped the
-  arguments so the task failed the moment it started.
+  `GENERATE_CONSTRAINTS(species_ch, rec_ch)`, in the same order.
 - The species tree is shared by both stages, so it is carried by `Channel.value(...)`
   (re-subscribable, broadcasts automatically) rather than the single-subscription
   `Channel.fromPath` hot channel.
@@ -207,9 +200,9 @@ so install the package separately (`<REPO_ROOT>` is the repository root):
 
 ```bash
 micromamba env create -f workflows/envs/maxtic_next.yaml
-# PyPI release (evaluated revision):
-micromamba run -n MaxTiC-Next pip install MaxTiC-Next==0.3.0
-# or the v0.3.0 revision from a source checkout:
+# PyPI release:
+micromamba run -n MaxTiC-Next pip install MaxTiC-Next==0.3.1
+# or install from a source checkout:
 micromamba run -n MaxTiC-Next pip install -e <REPO_ROOT>
 ```
 
@@ -222,9 +215,9 @@ The environment already declares `jinja2 >=3.0` and `plotly >=5.0`
 |----------|----------------|
 | Thousands of gene families → constraints | In Stage 1 use `--ale-cache-dir` (resumable) and `--ale-parallel process` (multi-core) |
 | Retuning ranking parameters | Freeze the Stage 1 output `constraints.tsv` and rerun only Stage 2 |
-| Long local search | Incremental scoring is on by default (5.5–9.7× on this machine; convention in 08 §8.5) + `--checkpoint` against interruption (see chapter 08) |
+| Long local search | Incremental scoring is on by default (convention in 08 §8.5) + `--checkpoint` against interruption (see chapter 08) |
 | Search results that must match across machines | `--local-search-max-iters N` (a wall-clock budget is not portable) |
-| Cluster reproducibility | Fix `--seed`, pin the Python/dependency versions, containerize and **pin the image tag** (`:0.3.0`, not `:latest`) |
+| Cluster reproducibility | Fix `--seed`, pin the Python/dependency versions, containerize and **pin the image tag** (`:0.3.1`, not `:latest`) |
 | Suspicious upstream output | Run `--dry-run` first (in adapter mode it genuinely parses the output, so a parse failure, zero constraints, or no endpoint hits at all comes out as an **error** and exits 1, while an endpoint hit rate below `--min-endpoint-hit-rate` is only a **warning**), then read the `[tool] …` diagnostic line on stderr (emitted in Chinese; its fields are glossed in 03 §3.2.2) |
 | Upstream examples arrive as archives | `.gz` / gzip streams / single-member archives decompress **transparently**; an official `.tgz` bundle (e.g. the original MaxTiC's bundled `examples/reconciliations.tgz`) can be fed whole in the `CONSTRAINTS` position — it is expanded into its members and recorded in `run_metadata["archives_expanded"]` (see 05 §5.7) |
 | Wider near-optimal neighbourhood needed | `--near-optimal-top-k K` (default 50) enlarges the support set of the robustness/sensitivity summary; memory and summary cost grow like K·n² (see 03 §3.6b) |
@@ -238,19 +231,19 @@ The environment already declares `jinja2 >=3.0` and `plotly >=5.0`
 > rendering; see also 03 §3.10). Workflow engines only invoke `maxtic-next`, so they never see
 > that entry point.
 
-## 7.8 Self-check list after these changes
+## 7.8 Deployment verification checklist
 
-After editing the wrappers on a machine without the engines, verify as follows:
+Before production use, verify the deployment in your environment:
 
 ```bash
 # 1) image builds, entrypoint works, exit code propagates
-docker build -t maxtic-next:0.3.0 .
-docker run --rm maxtic-next:0.3.0 --version
-docker run --rm maxtic-next:0.3.0 examples/minitree.tree \
+docker build -t maxtic-next:0.3.1 .
+docker run --rm maxtic-next:0.3.1 --version
+docker run --rm maxtic-next:0.3.1 examples/minitree.tree \
     examples/Cyano_CUTConstraints.tsv --seed 42 --no-html; echo "exit=$?"
 
 # 2) the image really has no .git / tests / docs
-docker run --rm --entrypoint sh maxtic-next:0.3.0 -c 'ls /app'
+docker run --rm --entrypoint sh maxtic-next:0.3.1 -c 'ls /app'
 
 # 3) Nextflow syntax (lint even if you do not run it)
 nextflow lint -C workflows/nextflow.config workflows/main.nf

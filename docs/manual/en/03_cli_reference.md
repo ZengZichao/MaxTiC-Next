@@ -34,7 +34,7 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [options]
 | `--local-search` | `--ls` | float ≥ 0 | `0.0` | Local-search **wall-clock budget** in seconds, 0 = off; turning it on also triggers the robustness/sensitivity summary |
 | `--temperature` | `--t` | float > 0 | `0.001` | Metropolis temperature of the local search (scale for accepting worse solutions) |
 | `--random-type` | `--r` | int ∈ {0,1,2} | `0` | Randomization type (`0` keeps data as-is; `1` keeps the nodes and randomizes their direction; `2` fully randomizes nodes) |
-| `--min-transfer-distance` | `--d` | float ≥ 0 | `0` | Minimum transfer distance, filters on the **phylogenetic distance** column, keeps `distance > threshold` |
+| `--min-transfer-distance` | `--d` | float ≥ 0 | `0` | Minimum transfer distance, filters on the **phylogenetic distance** column, keeps `distance > threshold`; see the note below when input has no distance column |
 | `--threshold-constraints` | `--ts` | float ∈ **[0, 1]** | `0.0` | Weight-threshold fraction; removes the lowest-weight edges up to that cumulative share |
 | `--random-trees` | `--rd` | int ≥ 0 | `0` | Number of random trees; >0 computes empirical p-values for `value` and `similarity` and writes a distribution file |
 
@@ -49,18 +49,18 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [options]
 > ⚠️ **What `--d` actually does**: it filters on
 > phylogenetic distance **only**, never on weight; and constraints **without** a distance
 > column are **all kept**, not dropped. So for 3-column space input or 4-column comma
-> input that carry no distance column, `--d 5` removes nothing. This case is **error-level** (not a soft
-> warning) and appends to stdout:
+> input that carry no distance column, `--d 5` removes nothing. If **none** of the input
+> constraints carries a phylogenetic distance column and the threshold is `> 0`, this is
+> an **error-level** condition rather than a silent no-op:
 >
-> ```
-> ERROR: --min-transfer-distance=5.0 被忽略（123/123 条约束不含 phylogenetic distance 列，……）
-> ```
+> - a normal run aborts with **exit code 4** and prints to stderr:
+>   `错误：--min-transfer-distance=5.0 被忽略：123/123 条约束不含 phylogenetic distance 列...`
+>   (*"ignored — 123/123 constraints carry no phylogenetic distance column"*);
+> - `--dry-run` reports `[error] ...` and exits **1**.
 >
-> (message emitted in Chinese: *"ignored — 123/123 constraints carry no phylogenetic
-> distance column"*). The run still exits **0**, because this is a statement of convention
-> and does not alter the computation; `--dry-run` reports it as an error and exits 1.
-> To filter by distance, supply 4-column (space) or 5-column (ALE comma) input; otherwise
-> drop the option.
+> If at least one constraint has a distance column but no constraint is dropped, the run
+> continues with a WARNING. To filter by distance, supply 4-column (space) or 5-column
+> (ALE comma) input; otherwise drop the option.
 
 ## 3.2 Upstream-tool options
 
@@ -68,10 +68,10 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [options]
 |--------|--------|---------|-------|
 | `--from` | `ale`/`ranger`/`eccetera`/`artra`/`alerax`/`auto` | none | Treat CONSTRAINTS as that tool's output and convert via the registry |
 | `--from-auto` | — | off | Equivalent to `--from auto`: auto-detect format from content/extension |
-| `--from-ale` | — | off | Backwards-compatible switch, equivalent to `--from ale` (CONSTRAINTS are `.uml_rec` files); when both `--from` and `--from-ale` are given, `--from` takes precedence and `--from-ale` is ignored |
+| `--from-ale` | — | off | Backwards-compatible switch, equivalent to `--from ale` (CONSTRAINTS are `.uml_rec` files). If both `--from` and `--from-ale` are given, they must agree: `--from ale` is accepted, while a conflicting tool such as `--from ranger` is rejected with exit code 4 |
 | `--ale-min-support` | float ∈ [0,1] | `0.05` | Minimum within-family support/frequency, keeps `> threshold` (applies to all reconciliation adapters) |
 | `--ale-min-family-size` | int ≥ 0 | `5` | Minimum gene family size (reconciled-tree leaf count); families at or below the threshold are skipped (not applicable to alerax) |
-| `--ale-cache-dir` | path | none | Per-family pickle cache directory (resumable; no effect for alerax) |
+| `--ale-cache-dir` | path | none | Per-family validated JSON cache directory (resumable; no effect for alerax); malformed entries are treated as cache misses |
 | `--ale-source` | `rec`/`trf` | **`trf`** | ALE constraint source — see the dedicated note below |
 | `--ale-parallel` | `process`/`thread` | `process` | Parallel parsing: process pool (default, sidesteps the GIL) / thread pool |
 | `--artra-transfer-kind` | `all`/`replacing`/`additive` | `all` | Which ARTra transfer classes to count |
@@ -218,14 +218,14 @@ original 'to itself' statistic"*.) In other words, whether `to itself` is non-ze
 
 | Option | Alias | Notes |
 |--------|-------|-------|
-| `-o` | `--constraints-out` | **`--from <tool>` / `--from-ale` modes only**: write the converted unified constraint set to this path (5-column ALE comma format, re-readable by the text parser), then **return early without ranking**, for Snakemake/Nextflow reuse. Combined with `--dry-run` the file **is still written**, and `-o` is never silently ignored. Passing `-o` in text mode is a **hard error** (the input is already unified, so ignoring it silently would mislead users) |
+| `-o` | `--constraints-out` | **`--from <tool>` / `--from-ale` modes only**: write the converted unified constraint set to this path (5-column ALE comma format, re-readable by the text parser), then **return early without ranking**, for Snakemake/Nextflow reuse. Combined with `--dry-run` the file **is still written**, and `-o` is never silently ignored. Passing `-o` in text mode is a **hard error** (the input is already unified, so ignoring it silently would mislead users). Like other outputs, the target is protected by `--force`: an existing file without `--force` exits **3** |
 
 ## 3.4 Pruning and preflight
 
 | Option | Notes |
 |--------|-------|
-| `--target-clade <label>` | Root label of the target clade; by default only constraints with both endpoints inside the clade are kept |
-| `--target-clade-ancestor-map` | Enable the conservative "external ancestor mapped to the root" rule (requires `--target-clade`; off by default to avoid spurious partial orders) |
+| `--target-clade <label>` | Root label of the target clade; must be a non-leaf label (leaf labels are rejected). By default only constraints with both endpoints inside the clade are kept |
+| `--target-clade-ancestor-map` | Enable the conservative "external ancestor mapped to the root" rule. Requires `--target-clade` (rejected without it); off by default to avoid spurious partial orders |
 | `--dry-run` | Static preflight: tree format / binarity / internal-label uniqueness / leaf-name uniqueness / constraint format / weight validity / endpoint validity / `d`-column semantics. In `--from` mode it **actually parses the upstream output** and reports zero-constraint and low-hit-rate problems (for `ale` only the zero-hit error line is emitted — it never warns about a low hit rate; see §3.2). **Any adapter parse failure makes the preflight FAIL** and aborts with **exit code 1** (worked example in 08 §8.4b). Does not rank |
 
 ## 3.5 Reporting and output
@@ -359,7 +359,7 @@ accumulated over K orders of length n).
 
 | Option | Type / domain | Default | Notes |
 |--------|---------------|---------|-------|
-| `--incremental` / `--no-incremental` | — | **on** | Incremental scoring: each interval rotation in the local search costs O(b−a) instead of a full O(\|E\|) recompute. On by default (`values` and the three TSVs match the full path item for item, 5.5–9.7× on this machine; **the delivered order can differ while tied** — convention in 08 §8.5); `--no-incremental` falls back to the original full recompute |
+| `--incremental` / `--no-incremental` | — | **on** | Incremental scoring: each interval rotation in the local search costs O(b−a) instead of a full O(\|E\|) recompute. On by default (`values` and the three TSVs match the full path item for item; **the delivered order can differ while tied** — convention in 08 §8.5); `--no-incremental` falls back to the original full recompute |
 | `--checkpoint <path>` | str | none | Checkpoint file; a search interrupted midway can be resumed (only effective with `--local-search>0`) |
 | `--checkpoint-interval` | float > 0 | `60.0` | Automatic checkpoint save interval in seconds |
 | `--local-search-max-iters` | int ≥ 0 | `0` | **Iteration cap for the local search** (0 = bounded by `--ls` only). Cross-machine reproducibility requires it together with `--local-search-stop iterations`; the default `time_or_iterations` policy still stops at whichever comes first |
@@ -393,7 +393,7 @@ maxtic-next species.tree constraints.tsv --seed 42
 # 180 s of local search + no HTML (add an iteration cap for cross-machine determinism)
 maxtic-next species.tree constraints.tsv --ls 180 --local-search-max-iters 2000000 --no-html
 
-# filter by distance (needs a distance column, otherwise the option is ignored + ERROR)
+# filter by distance (requires a distance column; if no input constraint has one, the run fails with exit 4)
 maxtic-next species.tree ale_constraints.tsv --d 3
 
 # weight-threshold filtering + random-tree p-values
@@ -441,12 +441,12 @@ maxtic-next species.tree constraints.tsv --seed 42 --force
 | `1` | `--dry-run` found **error-level** problems (decided from the structured `run_metadata["dry_run_ok"]`, never by substring matching). In `--from` mode "the upstream output cannot be parsed at all" lands here too |
 | `2` | argparse domain error (illegal `--r`, out-of-range `--ts`, negative `--ls`, unknown `--ale-source`, `--near-optimal-top-k < 1`, …), returned by argparse itself |
 | `3` | Output file already exists and `--force` was not given (overwrite protection) |
-| `4` | Runtime exception: an input fails an algorithmic precondition (non-binary tree, duplicate leaf names, duplicate internal labels, constraint endpoints absent from the tree, illegal/negative weights, 0% adapter hit rate, …) |
+| `4` | Runtime exception or unmet input precondition: an input fails an algorithmic precondition (non-binary tree, duplicate leaf names, duplicate internal labels, constraint endpoints absent from the tree, illegal/negative weights, 0% adapter hit rate, `--d > 0` with no distance column anywhere, leaf `--target-clade`, `--from` conflict, …) |
 
 > In a container this code propagates directly (`ENTRYPOINT ["maxtic-next"]`).
 
 > **Front-end exit codes**: the desktop app `maxtic-studio` lives in the separate repository
-> `MaxTiC-Next-Studio` (see "Where is the graphical front end?" in the README). It reuses the
+> `MaxTiC-Next-Studio` (see [Graphical front end](../../../README.md#graphical-front-end) in the README). It reuses the
 > semantics of this same table (when **PySide6** is missing it prints an install hint and exits
 > with **`3`**). This repository does not register that entry point.
 

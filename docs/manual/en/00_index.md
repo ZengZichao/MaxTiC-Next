@@ -68,7 +68,7 @@ MaxTiC-Next/                  # repository root (https://github.com/ZengZichao/M
 │   ├── robustness/            # robustness/sensitivity summary + MCMC
 │   ├── io/  report/           # 3-file output / HTML report
 │   └── benchmarks/            # benchmark suite
-├── docs/                      # this manual + adapter specs (the desktop guide lives in the Studio repo)
+├── docs/                      # documentation hub, this manual, adapter specs (Studio guide lives in the Studio repo)
 ├── examples/                  # example data (minitree + Cyano + per-tool samples)
 ├── workflows/                 # Snakemake / Nextflow
 ├── tests/                     # test suite

@@ -2,12 +2,9 @@
 
 本章用仓库自带的示例数据（蓝细菌小数据集）在 5 分钟内跑通一次完整排序。
 
-> 本章所有 stdout / 文件清单均为**实际运行捕获**（Python 3.10 本机，命令逐字照抄即可复现），
-> 并与程序当前输出逐行核对一致。**但浮点末位不是契约**：约束权重求和的结果会随 CPython 版本在
-> 最后几位上浮动——同一份 `Cyano_CUTConstraints.tsv` 在本机（3.10）求和得到下方那行的
-> `2218.3999999999996`，而 CI 的 3.12+ 作业里由它派生的量（auto 温度 = `total_weight / 100`）末位
-> 已经不同（`22.184` 对 `22.183999999999997`）。比对本章输出请按浮点容差处理；仓库自己的 stdout
-> 基线（`tests/test_output_equivalence.py`）正是先把浮点归一到 12 位有效数字再比对的。
+> 本章所有 stdout / 文件清单均为**实际运行捕获**，命令逐字照抄即可复现。**但浮点末位不是契约**：
+> 同一组权重求和的结果可能在平台与 Python 版本之间于末位浮动。比对本章输出请按浮点容差处理；
+> 仓库的 stdout 基线（`tests/test_output_equivalence.py`）会先把浮点归一到 12 位有效数字再比对。
 
 ## 2.1 输入数据
 
@@ -125,7 +122,7 @@ xdg-open examples/Cyano_CUTConstraints.tsv.html
 # 开局部搜索 10 秒（触发稳健性/敏感性摘要 + 两行 local search 输出）
 maxtic-next examples/minitree.tree examples/Cyano_CUTConstraints.tsv --seed 42 --ls 10
 
-# 随机树置换检验（追加 4 行 p 值输出 + 第 4 个产物文件）
+# 随机树参照分布（追加 4 行 p 值输出 + 第 4 个产物文件）
 maxtic-next examples/minitree.tree examples/Cyano_CUTConstraints.tsv --seed 42 --rd 50
 
 # 从 RANGER-DTLx 调和报告直接排序（--ale-min-family-size 0 是样例夹具所需）

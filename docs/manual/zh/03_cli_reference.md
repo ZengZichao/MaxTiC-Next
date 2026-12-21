@@ -30,7 +30,7 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [选项]
 | `--local-search` | `--ls` | float ≥ 0 | `0.0` | 局部搜索**墙钟时长**（秒），0 = 关闭；打开后触发稳健性/敏感性摘要 |
 | `--temperature` | `--t` | float > 0 | `0.001` | 局部搜索的 Metropolis 温度（接受劣解的尺度） |
 | `--random-type` | `--r` | int ∈ {0,1,2} | `0` | 随机化类型（`0` 保持数据原样；`1` 保留节点、随机化其方向；`2` 完全随机化节点） |
-| `--min-transfer-distance` | `--d` | float ≥ 0 | `0` | 最小转移距离阈值，**按 phylogenetic distance 列过滤**，保留 `distance > 阈值` |
+| `--min-transfer-distance` | `--d` | float ≥ 0 | `0` | 最小转移距离阈值，**按 phylogenetic distance 列过滤**，保留 `distance > 阈值`；输入无距离列时见下方说明 |
 | `--threshold-constraints` | `--ts` | float ∈ **[0, 1]** | `0.0` | 约束权重阈值比例，按权重升序剔除累计占比最低的一部分边 |
 | `--random-trees` | `--rd` | int ≥ 0 | `0` | 随机树采样数量，>0 时计算 value / similarity 的经验 p 值并写分布文件 |
 
@@ -42,13 +42,14 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [选项]
 > ⚠️ **`--d` 的真实语义**：它**只**按系统发育距离过滤，
 > **绝不**按权重过滤；而“没有距离列”的约束**一律保留**，不是“全部丢弃”。
 > 因此对 3 列空格 / 4 列逗号这类**无距离列**的输入，`--d 5` 一条也不会删。
-> 这种情况现在是 **error 级**（不再是轻描淡写的 warning），stdout 末尾打印：
+> 如果**全部**输入约束都没有 phylogenetic distance 列且阈值 `> 0`，程序不会静默忽略，
+> 而是按 **error 级**处理：
 >
-> ```
-> ERROR: --min-transfer-distance=5.0 被忽略（123/123 条约束不含 phylogenetic distance 列，……）
-> ```
+> - 正式运行以**退出码 4** 中止，stderr 打印：
+>   `错误：--min-transfer-distance=5.0 被忽略：123/123 条约束不含 phylogenetic distance 列...`；
+> - `--dry-run` 输出 `[error] ...` 并以**退出码 1** 结束。
 >
-> 并退出 0（它是口径声明，不改变计算）；`--dry-run` 同口径报 error 并退出 1。
+> 若至少有一条约束带距离列、只是没有约束被删，则打印 WARNING 后继续。
 > 需要按距离过滤请提供 4 列（空格格式）或 5 列（ALE 逗号格式）输入；不需要请去掉该选项。
 
 ## 3.2 上游工具适配参数
@@ -57,10 +58,10 @@ maxtic-next SPECIES_TREE CONSTRAINTS [CONSTRAINTS ...] [选项]
 |------|------|------|------|
 | `--from` | `ale`/`ranger`/`eccetera`/`artra`/`alerax`/`auto` | 无 | 把 CONSTRAINTS 视为该工具输出，经注册表转为统一约束 |
 | `--from-auto` | — | 关 | 等价 `--from auto`：按内容/扩展名自动检测上游格式 |
-| `--from-ale` | — | 关 | 向后兼容开关，等价 `--from ale`（CONSTRAINTS 为 `.uml_rec` 列表）；`--from` 与 `--from-ale` 同时给出时以 `--from` 为准，`--from-ale` 被忽略 |
+| `--from-ale` | — | 关 | 向后兼容开关，等价 `--from ale`（CONSTRAINTS 为 `.uml_rec` 列表）；与 `--from` 同时给出时必须一致：`--from ale` 可接受，冲突的工具（如 `--from ranger`）会以退出码 4 被拒绝 |
 | `--ale-min-support` | float ∈ [0,1] | `0.05` | 单家族内最小支持度/频率阈值，保留 `> 阈值`（所有调和适配器通用） |
 | `--ale-min-family-size` | int ≥ 0 | `5` | 最小基因家族规模（调和树叶子数），`<=` 阈值的家族被跳过（alerax 不适用） |
-| `--ale-cache-dir` | 路径 | 无 | 基因家族文件级 pickle 缓存目录（断点续传；alerax 不生效） |
+| `--ale-cache-dir` | 路径 | 无 | 基因家族文件级 JSON 校验缓存目录（断点续传；alerax 不生效）；损坏条目按缓存未命中处理 |
 | `--ale-source` | `rec`/`trf` | **`trf`** | ALE 约束来源，见下方专门说明 |
 | `--ale-parallel` | `process`/`thread` | `process` | 并行解析模式：进程池（默认，绕 GIL）/ 线程池 |
 | `--artra-transfer-kind` | `all`/`replacing`/`additive` | `all` | ARTra 统计的转移类别 |
@@ -174,14 +175,14 @@ NOTE: 上述丢弃中有 1 条是**自环约束**（donor == receptor，其拓�
 
 | 参数 | 别名 | 说明 |
 |------|------|------|
-| `-o` | `--constraints-out` | **仅 `--from <tool>` / `--from-ale` 模式**：把转换得到的统一约束集写出到该路径（5 列 ALE 逗号格式，可被文本解析器读回），随后**提前返回不排序**，供 Snakemake/Nextflow 复用。与 `--dry-run` **同时给出时也会写出**该文件（`-o` 不再被静默忽略）。文本约束模式下给出 `-o` 会**直接报错**（输入已是统一格式，静默忽略会误导） |
+| `-o` | `--constraints-out` | **仅 `--from <tool>` / `--from-ale` 模式**：把转换得到的统一约束集写出到该路径（5 列 ALE 逗号格式，可被文本解析器读回），随后**提前返回不排序**，供 Snakemake/Nextflow 复用。与 `--dry-run` **同时给出时也会写出**该文件（`-o` 不再被静默忽略）。文本约束模式下给出 `-o` 会**直接报错**（输入已是统一格式，静默忽略会误导）。与其它产物一样受 `--force` 覆盖保护：目标已存在且未给 `--force` 时退出码 **3** |
 
 ## 3.4 剪裁与预检
 
 | 参数 | 说明 |
 |------|------|
-| `--target-clade <标签>` | 目标类群根节点标签；默认仅保留两端点均在类群内的约束 |
-| `--target-clade-ancestor-map` | 开启“外部祖先映射到根”的保守剪裁规则（需配合 `--target-clade`，默认关闭以避免虚假偏序） |
+| `--target-clade <标签>` | 目标类群根节点标签；必须是**非叶子**标签（叶名会被拒绝）。默认仅保留两端点均在类群内的约束 |
+| `--target-clade-ancestor-map` | 开启“外部祖先映射到根”的保守剪裁规则。必须配合 `--target-clade`（未给出时会被拒绝）；默认关闭以避免虚假偏序 |
 | `--dry-run` | 静态预检：树格式/二叉性/内部标签唯一/叶子名唯一/约束格式/权重合法性/端点合法性/`d` 列语义；`--from` 模式下**真正解析上游输出**并报告零约束与低命中率问题（`ale` 只给零命中的错误提示，不做低命中率告警，见 3.2）。**任何一次适配器解析失败都会让预检判为失败**并以**退出码 1** 中止（实例见 08 章 8.4b）。不运行排序 |
 
 ## 3.5 报告与输出
@@ -282,7 +283,7 @@ NOTE: 上述丢弃中有 1 条是**自环约束**（donor == receptor，其拓�
 
 | 参数 | 类型 / 取值域 | 默认 | 说明 |
 |------|--------------|------|------|
-| `--incremental` / `--no-incremental` | — | **开** | 增量打分：局部搜索每次区间旋转仅算增量 O(b−a)，远优于全量 O(\|E\|)。默认开启（`values` 与三个 TSV 与全量逐项一致、本机实测 5.5–9.7×；**交付序同分可不同**，口径见 08 章 8.5）；`--no-incremental` 退回原版全量口径 |
+| `--incremental` / `--no-incremental` | — | **开** | 增量打分：局部搜索每次区间旋转仅算增量 O(b−a)，远优于全量 O(\|E\|)。默认开启（`values` 与三个 TSV 与全量逐项一致；**交付序同分可不同**，口径见 08 章 8.5）；`--no-incremental` 退回原版全量口径 |
 | `--checkpoint <路径>` | str | 无 | 检查点文件；搜索中断后可续跑（仅 `--local-search>0` 生效） |
 | `--checkpoint-interval` | float > 0 | `60.0` | 检查点自动保存间隔（秒） |
 | `--local-search-max-iters` | int ≥ 0 | `0` | **局部搜索迭代次数上限**（0 = 只受 `--ls` 时长约束）。只有配合 `--local-search-stop iterations`（纯迭代模式）才保证跨机器可复现；默认的 `time_or_iterations` 策略仍是"墙钟或迭代先到为准" |
@@ -315,7 +316,7 @@ maxtic-next species.tree constraints.tsv --seed 42
 # 局部搜索 180 秒 + 关 HTML（要跨机器确定性就加 --local-search-max-iters）
 maxtic-next species.tree constraints.tsv --ls 180 --local-search-max-iters 2000000 --no-html
 
-# 按距离过滤（需 distance 列，否则该选项被忽略并报 ERROR）
+# 按距离过滤（需要 distance 列；若所有输入约束都没有距离列，运行以退出码 4 中止）
 maxtic-next species.tree ale_constraints.tsv --d 3
 
 # 权重阈值过滤 + 随机树 p 值
@@ -363,11 +364,11 @@ maxtic-next species.tree constraints.tsv --seed 42 --force
 | `1` | `--dry-run` 预检存在 **error 级**问题（依据结构化 `run_metadata["dry_run_ok"]`，不是子串匹配）。`--from` 模式下“上游输出根本解析不了”也走这一条 |
 | `2` | argparse 取值域错误（非法 `--r`、越界 `--ts`、负 `--ls`、未知 `--ale-source`、`--near-optimal-top-k < 1` 等），由 argparse 自身返回 |
 | `3` | 输出文件已存在且未加 `--force`（覆盖保护） |
-| `4` | 运行时异常：输入不满足算法前置条件（非二叉树、重复叶子名、内部标签不唯一、约束端点不在树中、权重非法/为负、适配器 0 命中等） |
+| `4` | 运行时异常或前置条件不满足：输入不满足算法前置条件（非二叉树、重复叶子名、内部标签不唯一、约束端点不在树中、权重非法/为负、适配器 0 命中、`--d > 0` 且全部约束无距离列、`--target-clade` 为叶子、`--from` 冲突等） |
 
 > 容器中该退出码直接传播（`ENTRYPOINT ["maxtic-next"]`）。
 
-> **图形前端的退出码**：桌面端 `maxtic-studio` 在独立仓库 `MaxTiC-Next-Studio`（见 README 的「图形前端在哪里」），
+> **图形前端的退出码**：桌面端 `maxtic-studio` 在独立仓库 `MaxTiC-Next-Studio`（见 README 的[“图形前端”](../../../README.zh.md#图形前端)一节），
 > 它复用同一张表的语义（缺 PySide6 时打印安装指引并以 **`3`** 退出）。本仓库不再注册该入口点。
 
 > 上一章：[02 · 快速开始](02_quickstart.md) ｜ 下一章：[04 · Python API](04_python_api.md)

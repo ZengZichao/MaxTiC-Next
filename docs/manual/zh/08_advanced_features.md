@@ -128,6 +128,9 @@ maxtic-next species.tree constraints.tsv --target-clade 61 --target-clade-ancest
 - `--target-clade-ancestor-map`：仅当外部端点可判定为类群祖先并落在供体侧时，才映射到根；
   旁支一律丢弃。默认关闭。
 - 本步骤**不修改树拓扑 / 不重根**，只过滤 / 重映射约束端点。
+- `--target-clade <标签>` 必须是**内部节点**标签；叶名会被拒绝。叶子会导致没有任何合法端点对、
+  静默产出空约束集，因此 CLI 以退出码 4 报错，`--dry-run` 也给出 error 级条目。
+- `--target-clade-ancestor-map` 必须配合 `--target-clade`；单独给出会以退出码 4 被拒绝。
 - `--target-clade` 标签不存在时，正式运行**仍会抛出** `KeyError`（`prune.py`），只是由 CLI
   统一捕获、以**退出码 4** 给出友好错误消息；`--dry-run` 则在预检阶段就提前以 error 拦截。
 - 提醒：被映射到根的约束在任何合法序中恒成立（根位次为 0），只会稀释权重分母、不提供信息。
@@ -149,7 +152,8 @@ maxtic-next species.tree fam1.uml_rec --from ale --dry-run   # 真正解析上�
 | 内部节点标签唯一 | error |
 | **二叉树假设**（每个内部节点恰 2 个子节点） | error |
 | **叶子名唯一** | error |
-| `--target-clade` 标签存在于物种树 | error |
+| `--target-clade` 标签存在于物种树且**不是叶子** | error |
+| `--target-clade-ancestor-map` 未在缺少 `--target-clade` 时给出 | error（退出码 4） |
 | 约束文件存在、可读、双格式可解析（拒三列逗号误用） | error |
 | 约束权重/距离为有限实数且权重 ≥ 0（含文件名与行号） | error |
 | 约束端点均在物种树中 | error |
@@ -218,8 +222,7 @@ maxtic-next species.tree constraints.tsv --ls 600 --incremental
 > **但交付序不保证唯一**：同一扫描有 5/20 组配置给出**不同的 `best_order`**——它们与全量
 > 路径同分，且翻转的物种对**一个都不在约束集里**（120 叶那组翻到 243 对，其中被约束的是
 > 0 对）。所以增量改的是**搜索轨迹**，不改数据能够决定的那部分结果；把两条路径的交付序
-> 当作必须逐字节相同来验收，会误报成回归。本机该扫描实测提速 5.5–9.7 倍；
-> 需要原版全量口径时用 `--no-incremental`。
+> 当作必须逐字节相同来验收，会误报成回归。需要原版全量口径时用 `--no-incremental`。
 
 ## 8.5b 让局部搜索跨机器可复现
 

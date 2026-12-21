@@ -16,7 +16,7 @@ version: 0.3.1
 date-released: 2026-12-20
 license: CECILL-2.1
 identifiers:
-  # v0.3.0 版本 DOI（论文评估版本；0.3.1 为缺陷修复版，未另行铸造新 DOI）；
+  # v0.3.0 的版本 DOI；v0.3.1 未另行铸造版本 DOI，由下方 concept DOI 覆盖。
   # concept DOI 始终解析到最新归档版本。
   - type: doi
     value: 10.5281/zenodo.25008097

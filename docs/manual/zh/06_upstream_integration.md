@@ -21,7 +21,7 @@
 |------|------|------|
 | `--ale-min-support` | 保留 `support > 阈值` | `0.05` |
 | `--ale-min-family-size` | 家族叶子数 `<=` 阈值则跳过（alerax 不适用） | `5` |
-| `--ale-cache-dir` | 文件级 pickle 缓存（断点续传） | 无 |
+| `--ale-cache-dir` | 基因家族级 JSON 校验缓存，只读取 `cache_dir` 内本地文件（断点续传）；损坏条目按缓存未命中处理 | 无 |
 | `--ale-parallel` | `process`（默认）/ `thread` | `process` |
 
 > **两处例外**（与 03 章 3.2 同口径）：`--min-endpoint-hit-rate` 的阈值守卫只对

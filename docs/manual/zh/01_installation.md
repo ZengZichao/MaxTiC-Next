@@ -28,7 +28,7 @@ pip install -e ".[report]"
 
 ```bash
 maxtic-next --help
-python -c "import maxtic_next; print(maxtic_next.__version__)"   # 0.3.0
+python -c "import maxtic_next; print(maxtic_next.__version__)"   # 0.3.1
 ```
 
 ## 1.3 方式二：免安装（PYTHONPATH）
@@ -61,23 +61,23 @@ micromamba run -n python-3.11 maxtic-next examples/minitree.tree \
 见 [07 · 流程封装与部署](07_workflows_deployment.md)。基础镜像 `python:3.11-slim`：
 
 ```bash
-docker build -t maxtic-next:0.3.0 .
-docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.0 \
+docker build -t maxtic-next:0.3.1 .
+docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.1 \
     /data/minitree.tree /data/Cyano_CUTConstraints.tsv --seed 42
 ```
 
-> 镜像名必须全小写（`MaxTiC-Next` 会报 `invalid reference format`）；标签与
-> `Dockerfile` / `Singularity.def` / `workflows/nextflow.config` 保持一致。
+> 镜像名必须全小写（`MaxTiC-Next` 会报 `invalid reference format`）；本章示例使用与当前
+> 软件版本一致的标签 `0.3.1`，实际部署时请与流程配置中的镜像标签保持一致。
 > 构建上下文由 `.dockerignore` 收敛（`.git`、`tests`、`docs` 等不入镜像）。
 
 ## 1.6 运行测试套件（可选）
 
 ```bash
 python -m pytest tests/ -q
-# 期望：**0 failed**。条数随环境与 Python 版本浮动——本机（3.10，装了 numpy 与
-#       [dev,report]）是 507 passed, 1 skipped；CI 不装 numpy，numpy 护栏那 3 条改为 skip。
-#       覆盖适配器、参考实现差分、边界、CLI 开关等；必然出现的那条 skip 是需要 python2
-#       与原版 MaxTiC.py 的字节级对比，缺 [report] extras 时 Jinja 渲染护栏也会 skip 而不是 fail
+# 期望：**0 failed**。测试条数随 Python 版本与已安装的可选 extras 浮动。
+#       覆盖适配器、参考实现差分、边界、CLI 开关等；缺少 python2 或原版
+#       MaxTiC.py 时，字节级对比会跳过；缺 [report] extras 时 Jinja 渲染
+#       护栏会跳过而不是失败。
 ```
 
 ## 1.7 卸载
