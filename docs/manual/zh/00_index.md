@@ -61,7 +61,7 @@ MaxTiC-Next/                  # 仓库根（https://github.com/ZengZichao/MaxTiC
 │   ├── robustness/            # 稳健性/敏感性摘要 + MCMC
 │   ├── io/  report/           # 三文件输出 / HTML 报告
 │   └── benchmarks/            # 基准套件
-├── docs/                      # 本手册与适配规格（桌面端说明在 Studio 仓库）
+├── docs/                      # 文档中心、本手册与适配规格（桌面端说明在 Studio 仓库）
 ├── examples/                  # 示例数据（minitree + Cyano + 各工具样例）
 ├── workflows/                 # Snakemake / Nextflow
 ├── tests/                     # 测试套件

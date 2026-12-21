@@ -25,7 +25,7 @@ adapter — two exceptions, see below):
 |--------|---------|---------|
 | `--ale-min-support` | keep `support > threshold` | `0.05` |
 | `--ale-min-family-size` | skip families with leaves `<=` threshold (n/a for alerax) | `5` |
-| `--ale-cache-dir` | file-level pickle cache (resume) | none |
+| `--ale-cache-dir` | per-family validated JSON cache (resume; reads only local files inside `cache_dir`); malformed entries are cache misses | none |
 | `--ale-parallel` | `process` (default) / `thread` | `process` |
 
 > **Two exceptions** (same account as 03 §3.2): the `--min-endpoint-hit-rate` threshold guard

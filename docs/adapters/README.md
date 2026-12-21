@@ -132,7 +132,7 @@ api.rank("species.tree", ["run/"], from_tool="alerax", constraints_out="constrai
 |------|------|------|------|
 | `min_support` | 单家族内最小支持度 / 频率阈值，保留 `> min_support` | 0.05 | 全部 |
 | `min_family_size` | 最小基因家族规模（叶子数），`<=` 阈值的家族被跳过；RANGER-DTLx / ARTra / ecceTERA 在**规模探测失败**时跳过该过滤并告警（不清空全部转移） | 5 | ale/ranger/eccetera/artra（alerax 不适用） |
-| `cache_dir` | 文件级 pickle 缓存目录（断点续传） | None | ale/ranger/eccetera/artra |
+| `cache_dir` | 文件级缓存目录（断点续传）：ALE 为经校验的 JSON（损坏条目按未命中处理）；ranger/eccetera/artra 为本地 pickle | None | ale/ranger/eccetera/artra |
 | `parallel` | `"process"`（进程池，绕过 GIL）/ `"thread"` | `"process"` | 全部 |
 | `max_workers` | 并行 worker 数 | 自动 | 全部 |
 | `output_path` | 写出统一约束（`family,donor,receptor,weight,distance`） | None | 全部 |
@@ -208,5 +208,6 @@ REGISTRY.register(AdapterEntry(
   **保守正确**（不产伪约束），但可能少召回。
 - **家族规模估算**：调和报告 / recPhyloXML 的家族规模由叶子事件数估算，非精确基因树叶子数；
   估算失败（一条叶子信息都没探到）时**跳过** `min_family_size` 过滤并告警。
-- **缓存信任**：文件级缓存为本地 pickle（与 ALE 一致），仅读取本次运行在 `cache_dir` 内
-  自建的可信文件；勿指向不可信来源。
+- **缓存信任**：ALE 的文件级缓存为经结构校验的 JSON，仅读取本次运行在 `cache_dir` 内
+  自建的本地文件，损坏或形状不符的条目按缓存未命中处理；ranger/eccetera/artra 的缓存仍为
+  本地 pickle，同样只应指向可信目录。

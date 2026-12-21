@@ -29,7 +29,7 @@ Verify:
 
 ```bash
 maxtic-next --help
-python -c "import maxtic_next; print(maxtic_next.__version__)"   # 0.3.0
+python -c "import maxtic_next; print(maxtic_next.__version__)"   # 0.3.1
 ```
 
 ## 1.3 Option B: no install (PYTHONPATH)
@@ -63,26 +63,25 @@ micromamba run -n python-3.11 maxtic-next examples/minitree.tree \
 See [07 · Workflows & deployment](07_workflows_deployment.md). Base image `python:3.11-slim`:
 
 ```bash
-docker build -t maxtic-next:0.3.0 .
-docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.0 \
+docker build -t maxtic-next:0.3.1 .
+docker run --rm -v "$PWD/examples":/data maxtic-next:0.3.1 \
     /data/minitree.tree /data/Cyano_CUTConstraints.tsv --seed 42
 ```
 
-> Image names must be lowercase (`MaxTiC-Next` fails with `invalid reference format`); the tag
-> matches `Dockerfile`, `Singularity.def` and `workflows/nextflow.config`. The build context is
+> Image names must be lowercase (`MaxTiC-Next` fails with `invalid reference format`).
+> The examples use tag `0.3.1`, matching the current software version; keep your image tag
+> consistent with the tag configured in your workflow file. The build context is
 > narrowed by `.dockerignore` (`.git`, `tests`, `docs`, … stay out of the image).
 
 ## 1.6 Run the test suite (optional)
 
 ```bash
 python -m pytest tests/ -q
-# Expected: **0 failed**. The counts move with the environment and the Python version: this
-#           machine (3.10, with numpy and the [dev,report] extras) gives 507 passed, 1 skipped,
-#           while CI installs no numpy and skips the 3 numpy guards instead. Covers adapters,
-#           the reference-implementation differential, boundary cases and CLI switches. The one
-#           skip that must always happen is the byte-level comparison against the original
-#           MaxTiC.py under python2; without the [report] extras the Jinja rendering guard
-#           skips too, rather than failing
+# Expected: **0 failed**. The counts vary with the Python version and installed extras.
+#           Tests cover adapters, the reference-implementation differential, boundary cases
+#           and CLI switches. The byte-level comparison against the original MaxTiC.py under
+#           python2 is skipped when python2 or the original script is absent; the Jinja
+#           rendering guard is skipped without the [report] extras rather than failing.
 ```
 
 ## 1.7 Uninstall

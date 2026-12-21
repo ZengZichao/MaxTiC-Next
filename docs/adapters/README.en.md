@@ -158,7 +158,7 @@ api.rank("species.tree", ["run/"], from_tool="alerax", constraints_out="constrai
 |-----------|---------|---------|------------|
 | `min_support` | Minimum support / frequency threshold within a single family; keeps `> min_support` | 0.05 | all |
 | `min_family_size` | Minimum gene family size (leaf count); families with `<=` the threshold are skipped; for RANGER-DTLx / ARTra / ecceTERA the filter is **skipped with a warning when the family size cannot be probed** (instead of wiping out all transfers) | 5 | ale/ranger/eccetera/artra (not applicable to alerax) |
-| `cache_dir` | File-level pickle cache directory (resumable runs) | None | ale/ranger/eccetera/artra |
+| `cache_dir` | File-level cache directory (resumable): validated JSON for ALE (malformed entries are cache misses); local pickle for ranger/eccetera/artra | None | ale/ranger/eccetera/artra |
 | `parallel` | `"process"` (process pool, bypasses the GIL) / `"thread"` | `"process"` | all |
 | `max_workers` | Number of parallel workers | auto | all |
 | `output_path` | Write out unified constraints (`family,donor,receptor,weight,distance`) | None | all |
@@ -248,6 +248,7 @@ auto-detection, decide in the application layer first and then dispatch explicit
   estimated from leaf event counts, not the exact gene tree leaf count; when the probe
   fails (no leaf information at all) the `min_family_size` filter is **skipped** with a
   warning.
-- **Cache trust**: the file-level cache is a local pickle (consistent with ALE) and only
-  reads trusted files created by the current run inside `cache_dir`; do not point it at
-  untrusted sources.
+- **Cache trust**: the ALE file-level cache is structurally validated JSON and only reads
+  local files created by the current run inside `cache_dir`; malformed or misshapen entries
+  are treated as cache misses. The ranger/eccetera/artra caches remain local pickle files and
+  should likewise point only at trusted directories.

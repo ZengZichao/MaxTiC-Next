@@ -7,7 +7,8 @@ A：MaxTiC-Next 是原版（Python 2）的 Python 3 忠实重写，核心算法�
 与原版 `path()` 贪婪经 400/400 例逐例核对一致。但**不是一句“逐字节等价”就能概括**：
 本版有意修正了原版的若干口径缺陷（uninformative 百分比分母、偏序哨兵阈值、阈值过滤后的
 总权重、局部搜索后的 value 回写、随机树 p 值校正、ALE 约束源默认值等），并加了几道原版没有
-的前置条件校验。完整清单见 README 的“与原版的有意偏离”一节。
+的前置条件校验。完整清单与报告术语规范见
+[10 · 兼容性、性能与限制](10_compatibility.md)。
 `--output-style legacy` 只改变**文件名**（长名与原版一致），两风格内容逐字节相同。
 
 **Q2：约束里的 donor/receptor 用什么标识？**
@@ -23,16 +24,17 @@ A：分三种情况，别再说成一句“固定 seed 可复现”：
 另外，贪婪启发式在**同权重并列**时依赖 `edge` 字典的插入顺序，Newick 解析顺序也参与其中，
 所以“可复现”始终限定为“固定种子 + 同解析器 + 同 Python 版本”。建议锁版本、容器化。
 
-**Q4：为什么我的 `--d` 没有生效？**
+**Q4：为什么我的 `--d` 报错 / 没有生效？**
 A：`--d` **只按 phylogenetic distance 列过滤**。空格格式需第 4 列 distance，逗号需 5 列 ALE 格式。
-若约束**没有**距离列，则 `--d>0` **一条也不会删**（无距离列的约束一律保留，与原版一致）——
-这是“被忽略”，不是“全部丢弃”。现在这一事实以 **error 级**告诉你：
+无距离列的约束一律保留。若**全部**输入约束都没有距离列且阈值 `> 0`，正式运行以**退出码 4**
+中止并在 stderr 打印：
 
 ```
-ERROR: --min-transfer-distance=5.0 被忽略（123/123 条约束不含 phylogenetic distance 列，……）
+错误：--min-transfer-distance=5.0 被忽略：123/123 条约束不含 phylogenetic distance 列...
 ```
 
-排序本身仍退出 0；`--dry-run` 则报 error 并退出 1。要真按距离过滤请补距离列，不需要就去掉该选项。
+`--dry-run` 则输出 `[error] ...` 并退出 1。若至少有一条约束带距离列、只是没有约束被删，
+程序打印 WARNING 后继续。要真按距离过滤请补距离列，不需要就去掉该选项。
 
 **Q5：局部搜索的输出能当置信区间/后验概率吗？**
 A：**不能**。局部搜索是 Metropolis 邻域搜索，只提供“稳健性/敏感性摘要”。
@@ -157,7 +159,7 @@ AleRax / ALE** 对自环一律写 `distance = None`（= 无距离信息），按
 | `输出文件已存在：<path>` + “请改用 -p… 或加 --force” | 3 | 覆盖保护（默认拒绝） | `-f/--force` 或换 `-p` 前缀 |
 | `argument --threshold-constraints/--ts: 约束权重阈值比例 是比例，取值域 [0.0, 1.0]，收到 5.0` | 2 | `--ts` 越界（必须是 [0,1] 比例；旧版曾静默接受） | 用 0–1 之间的比例 |
 | `argument --random-type/--r: invalid choice: 3 (choose from 0, 1, 2)` | 2 | 非法随机化类型（`choices` 是 int，实跑输出不带引号；具体引号形态随 Python 版本略有差异） | 用 0/1/2 |
-| `ERROR: --min-transfer-distance=… 被忽略（N/N 条约束不含 phylogenetic distance 列…）` | 0（`--dry-run` 为 1）※ | 无距离列却设了 `--d>0` | 去掉 `--d` 或提供 4/5 列输入 |
+| `错误：--min-transfer-distance=… 被忽略：N/N 条约束不含 phylogenetic distance 列…` | 4（`--dry-run` 为 1） | 无任何距离列却设了 `--d>0` | 去掉 `--d` 或提供 4/5 列输入 |
 | `[tool] 错误：…` / `LabelMismatchError`（适配器端点 0 命中） | 4 | 上游命名与物种树不一致 | 对齐命名，或降低 `--min-endpoint-hit-rate`（0 命中仍报错） |
 | `[error] 上游输出（格式 ranger）未产出任何约束：…` | 1（dry-run）※ | 上游格式误标 / 家族阈值过高 / 命名不一致 | 先看 stderr 诊断行；`--dry-run` 定位 |
 | `[error] 上游输出（格式 eccetera）解析失败：UpstreamParseError: …recPhyloXML 解析失败（文件损坏 / 被截断 / 非 XML）…` | 1（`--dry-run`）※ | 上游输出本身读不出（截断 / 非 XML / 编码错） | 预检**必定**判失败并退出 1；重新导出或解压上游输出 |
@@ -168,16 +170,15 @@ AleRax / ALE** 对自环一律写 `distance = None`（= 无距离信息），按
 | `WARNING: --local-search > 0 以墙钟时长为停止条件…` | 0 | 不可跨机器复现 | 加 `--local-search-max-iters` |
 | `NOTE: 本次局部搜索实际执行 N 次迭代（X.XX 秒），停止条件是墙钟 T 秒。跨机器复现请改用 --local-search-max-iters N（迭代数一致时结果逐字节一致）。`（`X.XX` 是本次实际耗时、保留两位小数，通常≈但未必等于 `T`） | 0（**只在 stderr**，stdout 逐字节不变） | 只给了 `--ls`、没给迭代上限 | 把提示里的 N 原样写进 `--local-search-max-iters` 固化迭代数 |
 | `错误："--target-clade 指定的节点 … 不在物种树中"` | 4（dry-run 报 error） | 类群标签写错（`prune.py` 抛的是 `KeyError`，故 CLI 的 `错误：` 前缀之外还会多出一对引号——那是 `KeyError.__str__` 对消息做的 `repr`） | 用物种树内部 bootstrap 标签 |
+| `错误：--target-clade 指定的标签 '…' 是**叶子**…` / `[error] --target-clade 指定的标签 '…' 是**叶子**…` | 正式运行 4 / dry-run 1 | `--target-clade` 给了叶名而非类群根内部节点 | 改用内部 bootstrap 标签 |
+| `错误：--target-clade-ancestor-map 需要配合 --target-clade 使用：…` | 4（带 `--dry-run` 亦然） | 只给了 ancestor-map 而没给目标类群 | 同时给出 `--target-clade <标签>` 或去掉该选项 |
 | `maxtic-next: command not found` | — | 未 pip 安装 | `pip install -e .`，或用 `PYTHONPATH=src python3 -m maxtic_next` |
 | HTML 报告“跑通了但很朴素” | 0 | 未装 jinja2/plotly → 静默降级 | `pip install "MaxTiC-Next[report]"` |
 
-> ※ 注：表中带 ※ 的三行，**退出码那一列属于 `--dry-run`**，而预检复述的是**同一语义、不同字面**的
+> ※ 注：表中带 ※ 的行，**退出码那一列属于 `--dry-run`**，预检复述的是**同一语义、不同字面**的
 > 条目——`dry_run.format_dry_run` 把结构化报告渲染成 `[error] …` / `[warning] …` 行，不会照抄正式
-> 排序的字面。以 `--d` 行为例：正式排序打的是「`ERROR:` + 被忽略（N/N 条约束不含 phylogenetic distance
-> 列…）」并照常**退出 0**，`--dry-run` 打的是「`[error]` + 将被忽略：约束文件 <f> 不含 phylogenetic
-> distance 列（4 列空格 / 5 列 ALE 格式）…」并**退出 1**。
-> 「上游输出未产出任何约束」「上游输出解析失败」两行同理：正式排序分别走 0 约束告警（退出 0）与
-> `错误：…recPhyloXML 解析失败…`（退出 4），表中给出的是 dry-run 侧字面。
+> 排序的字面。「上游输出未产出任何约束」「上游输出解析失败」两行同理：正式排序分别走 0 约束告警
+> （退出 0）与 `错误：…recPhyloXML 解析失败…`（退出 4），表中给出的是 dry-run 侧字面。
 >
 > 另：`错误：` 是 CLI 对**所有** `ValueError`/`KeyError` 统一加的前缀（随后退出 4），
 > 因此表里凡带该前缀者即来自这条路径；唯一的例外是覆盖保护的 `FileExistsError`，它**不加前缀**、
@@ -192,7 +193,7 @@ AleRax / ALE** 对自环一律写 `distance = None`（= 无距离信息），按
 - [ ] 使用同一 Newick 解析路径（本包自带 Tree）
 - [ ] 记录完整命令与参数（HTML 报告与 `run_metadata["params"]` 均含运行元数据）
 - [ ] 避免 `--random-type 1/2`（会改变数据本身）
-- [ ] 容器化并**固定镜像标签**（`maxtic-next:0.3.0`，不要 `:latest`）
+- [ ] 容器化并**固定镜像标签**（`maxtic-next:0.3.1`，不要 `:latest`）
 - [ ] 报告 p 值时写明 `--random-trees` 的 N 与“(k+1)/(n+1) 校正”
 - [ ] 报告稳健性/敏感性摘要时写明 `--near-optimal-top-k` 的生效值（默认 50）——
       它是这些频率的支持集上限，见 03 章 3.6b
@@ -215,4 +216,4 @@ AleRax / ALE** 对自环一律写 `distance = None`（= 无距离信息），按
 - 适配框架：[../../adapters/README.md](../../adapters/README.md)
 - 原始工具作者：Eric Tannier（eric.tannier@inria.fr）；引用 MaxTiC, bioRxiv doi.org/10.1101/127548
 
-> 上一章：[08 · 进阶功能](08_advanced_features.md) ｜ 返回：[手册总览](../README.md)
+> 上一章：[08 · 进阶功能](08_advanced_features.md) ｜ 下一章：[10 · 兼容性、性能与限制](10_compatibility.md) ｜ 返回：[手册总览](../README.md)

@@ -2,13 +2,13 @@
 
 > 多级、中英双语的完整操作手册。涵盖软件自身的安装、用法、输入输出、Python API，
 > 以及与 5 个上游调和/转移推断工具（ALE / RANGER-DTLx / ecceTERA / ARTra / AleRax）
-> 的**具体配套方案**、流程封装与部署、进阶功能与故障排查。
+> 的**具体配套方案**、流程封装与部署、进阶功能、故障排查以及兼容性说明。
 >
 > A multi-level, fully bilingual (Chinese + English) manual. It covers installation,
 > usage, I/O formats, and the Python API of the software itself, plus the **concrete
 > integration recipes** for the five upstream reconciliation / transfer-inference tools
 > (ALE / RANGER-DTLx / ecceTERA / ARTra / AleRax), workflow packaging & deployment,
-> advanced features, and troubleshooting.
+> advanced features, troubleshooting, and compatibility notes.
 
 ---
 
@@ -26,6 +26,7 @@
 | 07 · 流程封装与部署 | [zh/07_workflows_deployment.md](zh/07_workflows_deployment.md) | Snakemake / Nextflow / Docker / Singularity |
 | 08 · 进阶功能 | [zh/08_advanced_features.md](zh/08_advanced_features.md) | 稳健性/敏感性、MCMC、剪裁、预检、检查点 |
 | 09 · 常见问题与排错 | [zh/09_faq_troubleshooting.md](zh/09_faq_troubleshooting.md) | FAQ、错误信息、复现性注意事项 |
+| 10 · 兼容性与限制 | [zh/10_compatibility.md](zh/10_compatibility.md) | 与原版的差异、性能特性、已知限制与报告术语 |
 
 ## English Manual
 
@@ -41,6 +42,7 @@
 | 07 · Workflows & deployment | [en/07_workflows_deployment.md](en/07_workflows_deployment.md) | Snakemake / Nextflow / Docker / Singularity |
 | 08 · Advanced features | [en/08_advanced_features.md](en/08_advanced_features.md) | Robustness/sensitivity, MCMC, pruning, dry-run, checkpoint |
 | 09 · FAQ & troubleshooting | [en/09_faq_troubleshooting.md](en/09_faq_troubleshooting.md) | FAQ, error messages, reproducibility |
+| 10 · Compatibility, performance & limitations | [en/10_compatibility.md](en/10_compatibility.md) | Differences from original, performance notes, known limitations, reporting terminology |
 
 ---
 
@@ -50,17 +52,19 @@
 - **要接上游工具 / Connecting upstream tools**：05 → 06 → 07
 - **要嵌入流水线 / Pipeline integration**：04 → 07
 - **关心不确定性 / Uncertainty analysis**：08
+- **兼容性、性能与限制 / Compatibility, performance & limits**：10
 
 ## 相关文档 · Related Docs
 
+- 文档中心 / Documentation hub：[../README.md](../README.md)
 - 适配框架规格 / Adapter framework specs：中文 [../adapters/README.md](../adapters/README.md) · English [../adapters/README.en.md](../adapters/README.en.md)；逐工具规格 / per-tool specs `../adapters/<tool>.md`（中）/ `<tool>.en.md`（英）
 - 顶层说明 / Top-level readme：中文 [../../README.zh.md](../../README.zh.md) · English [../../README.md](../../README.md)
 
 ## 许可与引用 · License & Citation
 
 本软件继承原版 **CeCILL 2.1** 许可，保留原作者 Eric Tannier 与原始引用
-（MaxTiC, bioRxiv doi.org/10.1101/127548）。详见仓库根目录 `LICENSE`。
+（MaxTiC, [bioRxiv doi:10.1101/127548](https://doi.org/10.1101/127548)）。详见仓库根目录 `LICENSE`。
 
 This software inherits the original **CeCILL 2.1** license and preserves the original
-author Eric Tannier and citation (MaxTiC, bioRxiv doi.org/10.1101/127548). See `LICENSE`
+author Eric Tannier and citation (MaxTiC, [bioRxiv doi:10.1101/127548](https://doi.org/10.1101/127548)). See `LICENSE`
 at the repository root.

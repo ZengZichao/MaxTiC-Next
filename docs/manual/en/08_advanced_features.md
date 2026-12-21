@@ -170,6 +170,11 @@ maxtic-next species.tree constraints.tsv --target-clade 61 --target-clade-ancest
   always dropped. Off by default.
 - This step **does not modify tree topology or re-root**; it only filters / remaps constraint
   endpoints.
+- `--target-clade <label>` must name an **internal node**; leaf labels are rejected. A leaf
+  would leave no valid endpoint pair and silently produce an empty constraint set, so the
+  CLI raises an error (exit code 4) and `--dry-run` reports an error-level finding.
+- `--target-clade-ancestor-map` requires `--target-clade`; giving it alone is rejected with
+  exit code 4.
 - A `--target-clade` label absent from the tree still **raises** `KeyError` in a real run
   (`prune.py`); the CLI catches it and reports it as **exit code 4** with a friendly message,
   while `--dry-run` intercepts it earlier as an error-level preflight finding.
@@ -198,7 +203,8 @@ from `src/maxtic_next/api.py`):
 | Internal node labels unique | error |
 | **Binary-tree assumption** (each internal node has exactly 2 children) | error |
 | **Leaf names unique** | error |
-| `--target-clade` label exists in the species tree | error |
+| `--target-clade` label exists in the species tree and is **not a leaf** | error |
+| `--target-clade-ancestor-map` is not given without `--target-clade` | error (exit 4) |
 | Constraint file exists, readable, both formats parse (3-column comma misuse rejected) | error |
 | Constraint weight/distance are finite reals and weight ≥ 0 (with file name and line number) | error |
 | All constraint endpoints present in the species tree | error |
@@ -285,8 +291,8 @@ maxtic-next species.tree constraints.tsv --ls 600 --incremental
 > (the 120-leaf case flips 243 pairs, 0 of them constrained). Incremental scoring therefore does
 > change the **search trajectory**; what it does not change is the part of the result the data
 > decides. Accepting the two paths only when their delivered orders match byte-for-byte would
-> report a regression that is not one. The same sweep measured 5.5–9.7× on this machine; use
-> `--no-incremental` to fall back to the original full recompute.
+> report a regression that is not one. Use `--no-incremental` to fall back to the original
+> full recompute.
 
 ## 8.5b Making the local search reproducible across machines
 
