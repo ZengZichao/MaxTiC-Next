@@ -43,7 +43,7 @@ nextflow.enable.dsl = 2
 params {
     species_tree          = "examples/minitree.tree"
     constraints           = "examples/Cyano_CUTConstraints.tsv"
-    container             = ""       // 可选：Docker/Singularity 镜像（如 maxtic-next:0.2.2）
+    container             = ""       // 可选：Docker/Singularity 镜像（如 maxtic-next:0.3.1）
     seed                  = 42
     from_ale              = false
     local_search          = 0

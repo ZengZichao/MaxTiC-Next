@@ -14,8 +14,12 @@ python2 时只能跳过。于是本文件按原版 ``MaxTiC.py`` 的**控制流�
 
 已记录的偏离（不是回归）
 ------------------------
-本版本刻意偏离原版之处，都对应原版的一处缺陷，并在下面的
-``DOCUMENTED_DEVIATIONS`` 中逐项**显式断言**（而不是被"整体相等"断言掩盖）：
+本版本刻意偏离原版之处，都对应原版的一处缺陷。本文件在
+``test_documented_deviation_m1_uninformative_denominator``、
+``test_documented_deviation_m2_partial_order_sentinel`` 与
+``test_documented_deviation_m5_threshold_denominator`` 中显式断言下列主要
+口径差异（而不是被"整体相等"断言掩盖）；完整清单见
+``docs/manual/en/10_compatibility.md`` 第 10.2 节：
 
 * ``uninformative`` 百分比：原版分母 ``total_transfers + uninformative``
   把无信息权重双重计入；本版本用 ``total_weight``。
@@ -503,10 +507,10 @@ def test_reference_pipeline_is_not_trivially_satisfied(tmp_path):
 
 
 # ----------------------------------------------------------------------
-# 用例 2：已记录偏离必须逐项显式成立
+# 用例 2：关键已记录偏离的显式断言（完整清单见 docs/manual/en/10_compatibility.md 第 10.2 节）
 # ----------------------------------------------------------------------
 def test_documented_deviation_m1_uninformative_denominator(capsys, tmp_path):
-    """：本版本报告 uninformative/total_weight（13.9%），而非原版的 12%。"""
+    """m1：本版本报告 uninformative/total_weight（13.9%），而非原版的 12%。"""
     ref = _ref_pipeline(TREE_PATH, CONS_PATH, seed=42)
     got = rank(
         TREE_PATH,
@@ -523,7 +527,7 @@ def test_documented_deviation_m1_uninformative_denominator(capsys, tmp_path):
 
 
 def test_documented_deviation_m2_partial_order_sentinel(tmp_path):
-    """：权重 2e5 的信息性约束必须留在 partial_order 里。
+    """m2：权重 2e5 的信息性约束必须留在 partial_order 里。
 
     原版（及本版本的旧实现）用 ``edge[e] < 100000`` 判哨兵，会把该边静默删掉，
     造成 informative.tsv 有它、partial_order.tsv 没有它的口径矛盾。
@@ -545,7 +549,7 @@ def test_documented_deviation_m2_partial_order_sentinel(tmp_path):
 
 
 def test_documented_deviation_m5_threshold_denominator(tmp_path):
-    """：阈值过滤后的总权重口径不含被删权重（原版含）。"""
+    """m5：阈值过滤后的总权重口径不含被删权重（原版含）。"""
     cons = tmp_path / "ts.tsv"
     cons.write_text("61 67 1.0\n62 45 0.1\n40 46 0.05\n", encoding="utf-8")
     prefix = str(tmp_path / "m5")
@@ -565,7 +569,7 @@ def test_documented_deviation_m5_threshold_denominator(tmp_path):
 
 
 def test_zero_weight_edge_absent_from_informative_file(tmp_path):
-    """：0 权重约束不得写入 informative 产物（与原版顺序一致）。"""
+    """m3：0 权重约束不得写入 informative 产物（与原版顺序一致）。"""
     cons = tmp_path / "zero.tsv"
     cons.write_text("61 67 0.0\n62 45 2.0\n", encoding="utf-8")
     prefix = str(tmp_path / "m3")
